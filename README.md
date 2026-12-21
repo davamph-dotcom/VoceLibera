@@ -1,0 +1,90 @@
+# VoceLibera
+
+App Android originale per separare **voce e base** di una canzone direttamente
+sul telefono, senza server, account o pubblicità.
+
+- Modello IA scaricabile una volta (MDX-Net di Ultimate Vocal Remover) e poi
+  utilizzabile completamente offline tramite ONNX Runtime.
+- Due modelli: **Rapido** (UVR-MDX-NET Inst Main, ~53 MB) e
+  **Qualità HQ** (UVR-MDX-NET Inst HQ 3, ~67 MB), verificati con SHA-256.
+- Importazione MP3/M4A/FLAC/WAV/OGG, separazione in background con notifica.
+- Mixer karaoke: preset Karaoke / Voce guida / Originale / Solo voce,
+  slider voce e base, loop A–B per esercitarsi.
+- Export WAV di base, voce e mix corrente in Download/VoceLibera, condivisione.
+- Metadati musicali (v1.7.0): artista/album/titolo/anno/traccia/genere e
+  copertina letti dai tag della sorgente (ID3, Vorbis FLAC/OGG, MP4/M4A,
+  WAV LIST INFO/id3) o dal nome file "Artista - Titolo", salvati in
+  libreria, modificabili, scritti negli export WAV (LIST INFO + chunk id3
+  con copertina) e passati alle app della suite. Export solo WAV.
+- Motore remoto opzionale (v1.9.0): separazione sul tuo server (PC o
+  Cloud Run, pacchetto VoceLibera-Server) per dispositivi poco potenti,
+  con consenso privacy a ogni invio. Locale resta il predefinito.
+- Modalità Server Android (v2.0.0): un vecchio telefono potente lasciato
+  a casa in carica separa per gli altri dispositivi (tablet debole come
+  display), stesso protocollo del client remoto. Avvio solo esplicito
+  con consenso, token obbligatorio, QR di configurazione (URL+token)
+  scansionabile/importabile dal client, indirizzi LAN e Tailscale
+  (100.x) rilevati, foreground service con wake/Wi-Fi lock, batteria e
+  temperatura, coda di 1 job, cleanup a fine lavoro/TTL 1 ora.
+  Da fuori casa usa Tailscale (VPN privata cifrata, nessuna porta da
+  aprire sul modem); in casa basta la rete locale.
+- Riproduzione in background (v2.0.1, media session suite): il mixer
+  continua fuori dall'app con notifica da lettore musicale (-10s,
+  Play/Pausa, +10s, Stop), controlli da schermata di blocco e
+  cuffie/Bluetooth, titolo/artista/copertina del brano, pausa su
+  chiamata o cuffie scollegate, volume abbassato sulle notifiche.
+  Fine brano o Stop chiudono il servizio; dopo 5 minuti di pausa il
+  servizio si chiude conservando la posizione.
+- Condividi app (v2.0.2, Aspetto/Info): invia l'APK installato (base +
+  eventuali split, nome versione e SHA-256 copiabile) a un telefono senza
+  l'app dal menu di sistema (Quick Share/Bluetooth/Wi-Fi Direct quando
+  disponibili), salvandolo in Download/VoceLibera (ZIP con
+  LEGGIMI-installazione.txt e SHA256SUMS.txt se ci sono split) o con QR
+  locale temporaneo (token, scadenza 10 minuti, stessa Wi-Fi o hotspot di
+  sistema, download con Range). Ricevente: Android 8.0+ arm64; il modello
+  (~53 MB) si scarica al primo avvio, poi tutto offline.
+- Sezione server responsive (v2.0.3): indirizzi a tutta larghezza,
+  pulsanti token/guida/registro che vanno a capo per intero con etichette
+  su una riga anche con carattere di sistema grande o mezza schermata.
+- Interfaccia a categorie (v2.1.0): Home (panoramica, stato, azioni
+  rapide, ultime separazioni), Separa (modello/motore, canzone,
+  separazione e mixer karaoke), Libreria (separazioni salvate) e
+  Motore/Server (modelli e benchmark Boost, motore remoto, questo
+  telefono come server, info e registro). Barra categorie in alto,
+  contenuto a piena altezza, ingranaggio Aspetto flottante come da
+  suite; cambiare sezione non perde stato né ferma lavori in corso.
+- Prestazioni in tempo reale (v2.2.0): in Separa, sezione a scomparsa
+  (stato aperto/chiuso ricordato) con grafico CPU/RAM dell'app degli
+  ultimi ~90 secondi durante separazione locale e benchmark Boost,
+  core del telefono se leggibili, ms/blocco, blocchi/min, ETA, stato
+  termico e batteria; riepilogo media/picco nel log tecnico. Android
+  non espone una % GPU affidabile per processo alle app normali: non
+  viene inventata, si dichiara la delega NNAPI/NPU o che con
+  CPU/XNNPACK la GPU non è usata dal modello.
+- Grafica Material 3 Expressive con trasparenze frosted/liquid glass.
+
+Requisiti: Android 8.0+ (API 26), processore arm64.
+
+## Crediti e licenze
+
+- Modelli di separazione: Ultimate Vocal Remover (Anjok07, aufr33 e
+  collaboratori), architettura MDX-Net di KUIELab. I modelli vengono scaricati
+  dal repository pubblico dei modelli UVR; vedi `NOTICE`.
+- ONNX Runtime: Microsoft, licenza MIT.
+- ZXing (QR), licenza Apache 2.0.
+- Il codice di questa app è originale; non contiene codice di Moises o Demixr.
+
+## Note tecniche
+
+Il modello prevede lo spettrogramma della base; la voce è ricavata come
+`mix - base * compensate`. STFT/iSTFT e chunking con margine di contesto
+seguono il contratto dei modelli MDX-Net (44,1 kHz stereo, hop 1024,
+256 frame per blocco). Elaborazione in streaming su disco per contenere la RAM.
+
+## Pubblicazione GitHub
+
+- Versione corrente: **2.2.0**
+- Storico delle versioni: [CHANGELOG.md](CHANGELOG.md)
+- Licenza: [GPL-3.0](LICENSE). Chi riusa o modifica il codice deve mantenere il progetto open source secondo i termini della licenza.
+- La chiave di firma e le sue password non sono incluse: per compilare una release occorre configurare una propria firma in `keystore.properties` (file escluso da Git).
+- Alcuni asset binari non sono inclusi nello snapshot sorgente: vedi [ASSETS.md](ASSETS.md).

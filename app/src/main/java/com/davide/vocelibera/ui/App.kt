@@ -1,0 +1,2694 @@
+package com.davide.vocelibera.ui
+
+import android.Manifest
+import android.app.Activity
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.davide.vocelibera.AppState
+import com.davide.vocelibera.MixerHub
+import com.davide.vocelibera.EnginePrefs
+import com.davide.vocelibera.audio.MdxEngine
+import com.davide.vocelibera.perf.PerformanceMonitor
+import kotlinx.coroutines.withContext
+import com.davide.vocelibera.SeparationService
+import com.davide.vocelibera.SongResult
+import com.davide.vocelibera.WorkState
+import com.davide.vocelibera.audio.AudioInfo
+import com.davide.vocelibera.PitchTempoPrefs
+import com.davide.vocelibera.audio.MixerPlayer
+import com.davide.vocelibera.audio.Models
+import com.davide.vocelibera.audio.probeAudio
+import com.davide.vocelibera.meta.FilenameMeta
+import com.davide.vocelibera.meta.MetaReader
+import com.davide.vocelibera.meta.MetaWithCover
+import com.davide.vocelibera.meta.MusicMeta
+import com.davide.vocelibera.meta.exportFileName
+import com.davide.vocelibera.meta.metaFromJson
+import com.davide.vocelibera.meta.metaToJson
+import com.davide.vocelibera.remote.RemoteClient
+import com.davide.vocelibera.remote.RemotePrefs
+import com.davide.vocelibera.remote.isCleartextHttp
+import com.davide.vocelibera.remote.normalizeRemoteUrl
+import com.davide.vocelibera.remote.remoteHostLabel
+import com.davide.vocelibera.servermode.ServerModeState
+import com.davide.vocelibera.servermode.decodeQrBitmap
+import com.davide.vocelibera.servermode.parseQrPayload
+import com.davide.vocelibera.ui.theme.AppPalette
+import com.davide.vocelibera.ui.theme.BackgroundStyle
+import com.davide.vocelibera.ui.theme.ThemeMode
+import com.davide.vocelibera.ui.theme.VoceLiberaTheme
+import com.davide.vocelibera.ui.theme.isDarkTheme
+import androidx.core.view.WindowCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/**
+ * POST_NOTIFICATIONS (v2.0.1): chiesta al Play, solo se manca, così la
+ * notifica da lettore musicale può comparire. Se negata la riproduzione
+ * continua comunque (controlli da schermata di blocco/cuffie restano).
+ */
+internal fun needsNotifPermission(ctx: Context): Boolean =
+    Build.VERSION.SDK_INT >= 33 &&
+        ContextCompat.checkSelfPermission(ctx,
+            Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+
+// ---------- Stile frosted / liquid glass della suite ----------
+
+@Composable
+internal fun GlassCard(
+    modifier: Modifier = Modifier,
+    shape: RoundedCornerShape = RoundedCornerShape(28.dp),
+    content: @Composable () -> Unit,
+) {
+    Card(
+        modifier = modifier,
+        shape = shape,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        content = { content() },
+    )
+}
+
+/** Avanzamento ondulato Material 3 Expressive, come GuidedDebloat. */
+@Composable
+internal fun ExpressiveProgress(progress: Float, label: String?) {
+    val transition = rememberInfiniteTransition(label = "wave")
+    val phase by transition.animateFloat(
+        0f, (2 * Math.PI).toFloat(),
+        infiniteRepeatable(tween(1400), RepeatMode.Restart), label = "phase")
+    val bounce by transition.animateFloat(
+        0f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "bounce")
+    val primary = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("${(progress.coerceIn(0f, 1f) * 100).toInt()}%",
+                style = MaterialTheme.typography.headlineMedium)
+            Spacer(Modifier.width(12.dp))
+            Canvas(Modifier.size(width = 64.dp, height = 24.dp)) {
+                for (i in 0..2) {
+                    val y = size.height / 2 - sin(bounce * Math.PI + i * 0.9).toFloat() * 7f
+                    drawCircle(primary, radius = 7f, center = Offset(12f + i * 22f, y))
+                }
+            }
+        }
+        Canvas(Modifier.fillMaxWidth().height(28.dp)) {
+            val midY = size.height / 2
+            drawLine(track, Offset(0f, midY), Offset(size.width, midY),
+                strokeWidth = 10f, cap = StrokeCap.Round)
+            val activeWidth = size.width * progress.coerceIn(0f, 1f)
+            if (activeWidth > 4f) {
+                val path = Path()
+                var x = 0f
+                while (x <= activeWidth) {
+                    val y = midY + sin(x / 28f + phase) * 7f
+                    if (x == 0f) path.moveTo(x, y) else path.lineTo(x, y)
+                    x += 6f
+                }
+                drawPath(path, primary, style = Stroke(width = 10f, cap = StrokeCap.Round))
+                drawCircle(primary, radius = 11f,
+                    center = Offset(activeWidth, midY + sin(activeWidth / 28f + phase) * 7f))
+            }
+        }
+        label?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+/**
+ * Etichetta pulsante/chip sempre intera su una riga (v2.1.0, come
+ * ServerButtonLabel): con carattere di sistema grande la dimensione
+ * nominale si riduce in proporzione e il contenitore va a capo per
+ * intero (FlowRow): mai parole spezzate o schiacciate in verticale.
+ */
+@Composable
+internal fun SingleLineLabel(text: String) {
+    val fontScale = LocalDensity.current.fontScale
+    val nominalSp = 14f / fontScale.coerceIn(1f, 1.3f)
+    Text(
+        text,
+        maxLines = 1,
+        softWrap = false,
+        fontSize = nominalSp.sp,
+        lineHeight = (nominalSp * 1.25f).sp,
+    )
+}
+
+// ---------- Utilità ----------
+
+private fun displayName(ctx: Context, uri: Uri): String {
+    var name: String? = null
+    runCatching {
+        ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
+            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && c.moveToFirst()) name = c.getString(idx)
+        }
+    }
+    return (name ?: uri.lastPathSegment ?: "Canzone")
+        .substringBeforeLast('.').ifBlank { "Canzone" }
+}
+
+private fun fmtTime(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    return "%d:%02d".format(s / 60, s % 60)
+}
+
+// ---------- Libreria separazioni v1.8.0 ----------
+private fun normSearch(s: String): String =
+    java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{Mn}+"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
+
+private fun songGroupKey(item: SongResult): String {
+    val artist = normSearch(item.meta.artist)
+    val title = normSearch(item.meta.title.ifBlank { item.title })
+    return if (artist.isNotBlank()) "$artist|$title" else title
+}
+
+private fun dirSizeBytes(dir: File): Long =
+    dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+private fun fmtBytes(bytes: Long): String = when {
+    bytes >= 1_000_000_000 -> "%.2f GB".format(bytes / 1e9)
+    bytes >= 1_000_000 -> "%.1f MB".format(bytes / 1e6)
+    bytes >= 1_000 -> "%.0f kB".format(bytes / 1e3)
+    else -> "$bytes B"
+}
+
+private fun fmtDate(ms: Long): String =
+    java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.ITALY)
+        .format(java.util.Date(ms))
+
+private fun scanLibrary(ctx: Context): List<SongResult> {
+    val root = File(ctx.filesDir, "separations")
+    if (!root.exists()) return emptyList()
+    var migrated = 0
+    val out = root.listFiles()?.filter { it.isDirectory }?.mapNotNull { dir ->
+        val base = File(dir, "base.wav"); val voce = File(dir, "voce.wav")
+        if (!base.exists() || !voce.exists()) return@mapNotNull null
+        val legacyTitle = runCatching { File(dir, "titolo.txt").readText() }.getOrNull()
+            ?: dir.name.substringAfter('_')
+        val model = runCatching { File(dir, "modello.txt").readText() }.getOrNull() ?: ""
+        // Metadati v1.7.0: meta.json se c'è; separazioni vecchie senza
+        // meta.json vengono migrate dal titolo (fallback Artista - Titolo)
+        // senza toccare audio/modelli.
+        val metaFile = File(dir, "meta.json")
+        val meta = (if (metaFile.exists())
+            runCatching { metaFromJson(metaFile.readText()) }.getOrNull()
+            else null) ?: FilenameMeta.parse(legacyTitle).also {
+            runCatching { metaFile.writeText(metaToJson(it)) }
+                .onSuccess { migrated++ }
+        }
+        val title = meta.displayTitle().ifBlank { legacyTitle }
+        // base.wav interno resta WAV semplice (header 44 byte): i tag
+        // vengono scritti solo nelle copie di export/handoff.
+        val frames = (base.length() - 44) / 4
+        SongResult(dir, title, meta, MetaReader.coverFileIn(dir),
+            base, voce, frames * 1000 / 44100, model, 0)
+    }?.sortedByDescending { it.dir.lastModified() } ?: emptyList()
+    if (migrated > 0) AppState.addLog(
+        "Libreria: metadati creati per $migrated separazioni esistenti (da titolo)")
+    return out
+}
+
+/** Copertina piccola da file, o icona nota se manca. */
+@Composable
+private fun CoverThumb(coverFile: File?, sizeDp: Int = 52) {
+    val bmp = remember(coverFile?.absolutePath, coverFile?.lastModified()) {
+        coverFile?.takeIf { it.exists() }?.let {
+            runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull()
+        }
+    }
+    Box(
+        Modifier.size(sizeDp.dp).clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bmp != null) {
+            Image(bmp.asImageBitmap(), contentDescription = "Copertina",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        } else {
+            Icon(Icons.Filled.MusicNote, contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size((sizeDp / 2).dp))
+        }
+    }
+}
+
+/** Scheda metadati editabili (prima dell'export): salvataggio esplicito. */
+@Composable
+private fun MetaEditDialog(
+    initial: MusicMeta,
+    onDismiss: () -> Unit,
+    onSave: (MusicMeta) -> Unit,
+) {
+    var title by remember { mutableStateOf(initial.title) }
+    var artist by remember { mutableStateOf(initial.artist) }
+    var album by remember { mutableStateOf(initial.album) }
+    var year by remember { mutableStateOf(initial.year) }
+    var track by remember { mutableStateOf(initial.track) }
+    var genre by remember { mutableStateOf(initial.genre) }
+    AlertDialog(
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(32.dp),
+        onDismissRequest = onDismiss,
+        title = { Text("Metadati del brano") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("Usati in libreria, nel nome file e nei tag degli " +
+                    "export WAV (LIST INFO + id3 con copertina) e nei " +
+                    "passaggi alle altre app della suite.",
+                    style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(title, { title = it },
+                    label = { Text("Titolo") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(artist, { artist = it },
+                    label = { Text("Artista") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(album, { album = it },
+                    label = { Text("Album") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(year, { year = it },
+                        label = { Text("Anno") }, singleLine = true,
+                        modifier = Modifier.weight(1f))
+                    OutlinedTextField(track, { track = it },
+                        label = { Text("Traccia") }, singleLine = true,
+                        modifier = Modifier.weight(1f))
+                }
+                OutlinedTextField(genre, { genre = it },
+                    label = { Text("Genere") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                onSave(MusicMeta(title.trim(), artist.trim(), album.trim(),
+                    year.trim(), track.trim(), genre.trim()))
+            }) { Text("Salva metadati") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Annulla") }
+        },
+    )
+}
+
+/** Salva i metadati modificati nella cartella separazione. */
+private fun saveMeta(result: SongResult, meta: MusicMeta): SongResult {
+    runCatching { File(result.dir, "meta.json").writeText(metaToJson(meta)) }
+        .onFailure { AppState.addLog("Metadati non salvati: ${it.message}") }
+    AppState.addLog("Metadati aggiornati: ${meta.displayTitle()} · ${meta.detailLine()}")
+    return result.copy(meta = meta,
+        title = meta.displayTitle().ifBlank { result.title })
+}
+
+/** Salva un file in Download/VoceLibera e ritorna un messaggio per l'utente. */
+private fun saveToDownloads(ctx: Context, src: File, outName: String): String {
+    return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, outName)
+                put(MediaStore.Downloads.MIME_TYPE, "audio/wav")
+                put(MediaStore.Downloads.RELATIVE_PATH, "Download/VoceLibera")
+            }
+            val uri = ctx.contentResolver.insert(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: return "Salvataggio non riuscito."
+            ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                src.inputStream().use { it.copyTo(out) }
+            }
+            "Salvato in Download/VoceLibera/$outName"
+        } else {
+            val dir = File(ctx.getExternalFilesDir(null), "VoceLibera").apply { mkdirs() }
+            src.copyTo(File(dir, outName), overwrite = true)
+            "Salvato in ${dir.absolutePath}/$outName"
+        }
+    } catch (e: Exception) {
+        "Errore salvataggio: ${e.message}"
+    }
+}
+
+private fun shareFile(ctx: Context, file: File, title: String) {
+    runCatching {
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "audio/wav"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        ctx.startActivity(Intent.createChooser(intent, title))
+    }.onFailure {
+        Toast.makeText(ctx, "Condivisione non riuscita: ${it.message}", Toast.LENGTH_LONG).show()
+    }
+}
+
+/**
+ * Invio diretto suite (v1.3): prepara il WAV in cache condivisa e lo manda
+ * all'app di destinazione; se manca, chiama [onMissing] con il file pronto
+ * per la condivisione normale di ripiego.
+ */
+private fun launchSuiteHandoff(
+    ctx: Context,
+    scope: CoroutineScope,
+    src: File,
+    title: String,
+    targetPkg: String,
+    targetName: String,
+    meta: MusicMeta? = null,
+    suffix: String = "",
+    coverFile: File? = null,
+    onMissing: (File, String) -> Unit,
+) {
+    scope.launch {
+        val file = withContext(Dispatchers.IO) {
+            if (meta != null) prepareTaggedHandoffFile(ctx, src, meta, suffix, coverFile)
+            else prepareHandoffFile(ctx, src, title)
+        }
+        val sent = sendToSuiteApp(ctx, file, title, targetPkg, targetName,
+            meta, coverFile)
+        if (!sent) onMissing(file, title)
+    }
+}
+
+
+/** Ponte karaoke: prepara base+voce guida e le manda a VideoLibera. */
+private fun launchKaraokeHandoff(
+    ctx: Context,
+    scope: CoroutineScope,
+    result: SongResult,
+    targetPkg: String = PKG_VIDEOLIBERA,
+    targetName: String = "VideoLibera",
+    onMissing: (File, String) -> Unit,
+) {
+    scope.launch {
+        val base = withContext(Dispatchers.IO) {
+            prepareTaggedHandoffFile(ctx, result.baseWav, result.meta,
+                "base", result.coverFile)
+        }
+        val guide = withContext(Dispatchers.IO) {
+            prepareTaggedHandoffFile(ctx, result.voceWav, result.meta,
+                "voce guida", result.coverFile)
+        }
+        // Titolo/artista dai metadati; fallback separazione "Artista - Brano"
+        // per le separazioni vecchie senza meta completi.
+        val parts = result.title.split(" - ", limit = 2)
+        val artist = result.meta.artist.ifBlank {
+            if (parts.size == 2) parts[0].trim() else "" }
+        val track = result.meta.title.ifBlank {
+            if (parts.size == 2) parts[1].trim() else result.title }
+        val sent = sendKaraokeToVideoLibera(ctx, base, guide, track, artist,
+            result.durationMs, targetPkg, targetName,
+            result.meta, result.coverFile)
+        if (!sent) onMissing(base, "${result.title} - base")
+    }
+}
+
+/** Esporta il mix corrente (base+voce con i guadagni del mixer) in un WAV. */
+private fun exportMixWav(result: SongResult, gainBase: Float, gainVoce: Float): File {
+    val out = File(result.dir, "mix_karaoke.wav")
+    val frames = (result.baseWav.length() - 44) / 4
+    // Protezione v1.3.1: pre-scan picco del mix coi guadagni correnti e
+    // normalizzazione sicura a -1 dBFS se serve: mai clipping duro silenzioso.
+    var peak = 0f
+    RandomAccessFile(result.baseWav, "r").use { rb ->
+        RandomAccessFile(result.voceWav, "r").use { rv ->
+            val bb = ByteArray(8192 * 4); val bv = ByteArray(8192 * 4)
+            var p0 = 0L
+            while (p0 < frames) {
+                val c = min(8192L, frames - p0).toInt()
+                rb.seek(44 + p0 * 4); rb.readFully(bb, 0, c * 4)
+                rv.seek(44 + p0 * 4); rv.readFully(bv, 0, c * 4)
+                val sb = ByteBuffer.wrap(bb).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                val sv = ByteBuffer.wrap(bv).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                for (i in 0 until c * 2) {
+                    val v = kotlin.math.abs(sb.get(i) * gainBase + sv.get(i) * gainVoce)
+                    if (v > peak) peak = v
+                }
+                p0 += c
+            }
+        }
+    }
+    val safeScale = if (peak > 32767f * 0.891f) (32767f * 0.891f) / peak else 1f
+    RandomAccessFile(result.baseWav, "r").use { rafBase ->
+        RandomAccessFile(result.voceWav, "r").use { rafVoce ->
+            out.outputStream().buffered().use { os ->
+                // header WAV PCM16 stereo 44.1k
+                val dataBytes = frames * 4
+                val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+                    put("RIFF".toByteArray()); putInt((36 + dataBytes).toInt())
+                    put("WAVE".toByteArray()); put("fmt ".toByteArray())
+                    putInt(16); putShort(1); putShort(2)
+                    putInt(44100); putInt(44100 * 4); putShort(4); putShort(16)
+                    put("data".toByteArray()); putInt(dataBytes.toInt())
+                }
+                os.write(header.array())
+                val block = 8192
+                val bb = ByteArray(block * 4); val bv = ByteArray(block * 4)
+                val outBuf = ByteBuffer.allocate(block * 4).order(ByteOrder.LITTLE_ENDIAN)
+                var pos = 0L
+                while (pos < frames) {
+                    val count = min(block.toLong(), frames - pos).toInt()
+                    rafBase.seek(44 + pos * 4); rafBase.readFully(bb, 0, count * 4)
+                    rafVoce.seek(44 + pos * 4); rafVoce.readFully(bv, 0, count * 4)
+                    val sb = ByteBuffer.wrap(bb).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                    val sv = ByteBuffer.wrap(bv).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                    outBuf.clear()
+                    for (i in 0 until count * 2) {
+                        val v = (sb.get(i) * gainBase + sv.get(i) * gainVoce) * safeScale
+                        outBuf.putShort(v.roundToInt().coerceIn(-32768, 32767).toShort())
+                    }
+                    os.write(outBuf.array(), 0, outBuf.position())
+                    pos += count
+                }
+            }
+        }
+    }
+    return out
+}
+
+// ---------- Schermata principale ----------
+
+
+/**
+ * Shell suite v1.2: Aspetto fuori dalla schermata principale, ingranaggio
+ * quadrato flottante identico a TrascriviLibera v1.5 / All the Way Transfer
+ * v1.8, back coerente. Il contenuto (separazione, mixer, libreria) è
+ * invariato: qui si gestiscono solo tema, sfondo e navigazione.
+ */
+@Composable
+fun VoceLiberaApp(incomingUri: Uri?) {
+    val ctx = LocalContext.current
+    val appearancePrefs = remember { ctx.getSharedPreferences("appearance", Context.MODE_PRIVATE) }
+    // Migrazione senza reset: VoceLibera pre-suite non aveva preferenze
+    // Aspetto (tema dinamico + vetro di default); se chiavi vecchie esistono
+    // in "vocelibera" (palette/glass/animated_bg) vengono onorate.
+    val legacyPrefs = remember { ctx.getSharedPreferences("vocelibera", Context.MODE_PRIVATE) }
+    var palette by remember {
+        mutableStateOf(runCatching {
+            AppPalette.valueOf(
+                appearancePrefs.getString("palette", null)
+                    ?: legacyPrefs.getString("palette", AppPalette.DYNAMIC.name)
+                    ?: AppPalette.DYNAMIC.name)
+        }.getOrDefault(AppPalette.DYNAMIC))
+    }
+    var background by remember {
+        mutableStateOf(runCatching {
+            appearancePrefs.getString("background_style", null)?.let { BackgroundStyle.valueOf(it) }
+                ?: if (appearancePrefs.getBoolean("glass",
+                        legacyPrefs.getBoolean("glass", true))) BackgroundStyle.CERCHI
+                else BackgroundStyle.MINIMALE
+        }.getOrDefault(BackgroundStyle.CERCHI))
+    }
+    var themeMode by remember {
+        mutableStateOf(runCatching {
+            ThemeMode.valueOf(appearancePrefs.getString("theme_mode", ThemeMode.SISTEMA.name)
+                ?: ThemeMode.SISTEMA.name)
+        }.getOrDefault(ThemeMode.SISTEMA))
+    }
+    var glassIntensity by remember {
+        mutableStateOf(appearancePrefs.getFloat("glass_intensity", 0.85f))
+    }
+    var animatedBackground by remember {
+        mutableStateOf(appearancePrefs.getBoolean("animated_bg",
+            legacyPrefs.getBoolean("animated_bg", true)))
+    }
+    var showAppearance by rememberSaveable { mutableStateOf(false) }
+    var showExit by remember { mutableStateOf(false) }
+    val work by AppState.work.collectAsState()
+    val downloadProgress by Models.downloadProgress.collectAsState()
+    val benchRunning by AppState.benchRunning.collectAsState()
+    val separating = work is WorkState.Running
+    val downloading = downloadProgress.isNotEmpty()
+    val critical = separating || downloading || benchRunning
+    val criticalWhat = when {
+        separating -> "Separazione in corso"
+        downloading -> "Download del modello in corso"
+        else -> "Benchmark del motore in corso"
+    }
+
+    VoceLiberaTheme(background = background, themeMode = themeMode,
+        palette = palette, glassIntensity = glassIntensity) {
+        val dark = isDarkTheme(themeMode)
+        val view = LocalView.current
+        SideEffect {
+            val window = (view.context as? Activity)?.window
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !dark
+                controller.isAppearanceLightNavigationBars = !dark
+            }
+        }
+        // Back coerente suite: Aspetto -> principale; principale -> conferma
+        // uscita, con avviso se separazione/download/benchmark in corso.
+        BackHandler {
+            when {
+                showExit -> { AppState.addLog("Back: chiudo conferma uscita"); showExit = false }
+                showAppearance -> {
+                    AppState.addLog("Back: Aspetto -> principale")
+                    showAppearance = false
+                }
+                else -> {
+                    AppState.addLog("Back: da principale chiedo conferma uscita (critico=$critical)")
+                    showExit = true
+                }
+            }
+        }
+        if (showExit) {
+            AlertDialog(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                shape = RoundedCornerShape(32.dp),
+                onDismissRequest = { showExit = false },
+                title = { Text("Uscire da VoceLibera?") },
+                text = {
+                    Text(if (critical)
+                        "$criticalWhat: uscire lo interrompe. " +
+                            "Modelli scaricati e separazioni già fatte restano sul telefono."
+                    else "Vuoi chiudere l'app?")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        AppState.addLog("Back: uscita confermata (critico=$critical)")
+                        showExit = false
+                        if (separating) SeparationService.cancel(ctx)
+                        if (downloading) Models.downloadCancelled = true
+                        (ctx as? Activity)?.finish()
+                    }) { Text("Esci") }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        AppState.addLog("Back: uscita annullata"); showExit = false
+                    }) { Text("Annulla") }
+                },
+            )
+        }
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val compact = maxHeight < 480.dp || maxWidth < 340.dp
+            // Sfondo suite dietro, mai intercetta i tocchi; animazione in
+            // pausa durante separazione/download/benchmark e in compatto,
+            // per non rubare CPU/GPU al motore.
+            AppBackground(background, dark,
+                animate = animatedBackground && !critical && !compact)
+            if (showAppearance) {
+                AppearanceScreen(
+                    background = background,
+                    onBackground = {
+                        background = it
+                        appearancePrefs.edit().putString("background_style", it.name)
+                            .putBoolean("glass", it != BackgroundStyle.MINIMALE).apply()
+                    },
+                    themeMode = themeMode,
+                    onThemeMode = {
+                        themeMode = it
+                        appearancePrefs.edit().putString("theme_mode", it.name).apply()
+                    },
+                    palette = palette,
+                    onPalette = {
+                        palette = it
+                        appearancePrefs.edit().putString("palette", it.name).apply()
+                    },
+                    animated = animatedBackground,
+                    onAnimated = {
+                        animatedBackground = it
+                        appearancePrefs.edit().putBoolean("animated_bg", it).apply()
+                    },
+                    glassIntensity = glassIntensity,
+                    onGlassIntensity = {
+                        glassIntensity = it
+                        appearancePrefs.edit().putFloat("glass_intensity", it).apply()
+                    },
+                    onBack = {
+                        AppState.addLog("Back: Aspetto chiuso con Indietro -> principale")
+                        showAppearance = false
+                    },
+                    onMessage = { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() },
+                )
+            } else {
+                VoceLiberaContent(incomingUri)
+            }
+            // Ingranaggio flottante Aspetto (specifica definitiva suite):
+            // QUADRATO 64dp angoli 22dp, ombra 14dp, margini 18dp/24dp +
+            // insets, frosted tinta accento Monet opacità 90%, bordo accento.
+            // Overlay sopra il contenuto a piena altezza: nessuna zona morta
+            // inferiore, il contenuto scorre dietro/intorno al pulsante.
+            if (!compact && !showAppearance) {
+                val scheme = MaterialTheme.colorScheme
+                val accent = if (palette == AppPalette.DYNAMIC) scheme.primary else palette.seed
+                val gearSurface = lerp(accent, scheme.surfaceContainerHighest, 0.22f)
+                    .copy(alpha = 0.90f)
+                Surface(
+                    onClick = {
+                        showAppearance = true
+                        AppState.addLog("Aspetto: aperto da ingranaggio")
+                    },
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                        .padding(WindowInsets.systemBars.asPaddingValues())
+                        .padding(end = 18.dp, bottom = 24.dp)
+                        .size(64.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    color = gearSurface,
+                    contentColor = if (gearSurface.luminance() > 0.45f)
+                        Color(0xFF10131D) else Color.White,
+                    shadowElevation = 14.dp,
+                    tonalElevation = 6.dp,
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Settings,
+                            contentDescription = "Impostazioni aspetto",
+                            modifier = Modifier.size(30.dp))
+                    }
+                }
+            }
+        }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VoceLiberaContent(incomingUri: Uri?) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val work by AppState.work.collectAsState()
+    val logLines by AppState.log.collectAsState()
+    val downloadProgress by Models.downloadProgress.collectAsState()
+
+    var selectedModel by remember { mutableStateOf(Models.RAPIDO) }
+    var modelTick by remember { mutableStateOf(0) } // per rileggere stato download
+    var benchRunning by remember { mutableStateOf(false) }
+    LaunchedEffect(benchRunning) { AppState.benchRunning.value = benchRunning }
+    var benchTick by remember { mutableStateOf(0) }
+    var songUri by remember { mutableStateOf<Uri?>(null) }
+    var songInfo by remember { mutableStateOf<AudioInfo?>(null) }
+    var songMeta by remember { mutableStateOf<MetaWithCover?>(null) }
+    var metaEditTarget by remember { mutableStateOf<SongResult?>(null) }
+    // Brano nel mixer dal singleton: rientrando in UI ritrovi quello
+    // in riproduzione/pausa in background (v2.0.1).
+    var result by remember { mutableStateOf(MixerHub.result) }
+    var library by remember { mutableStateOf(scanLibrary(ctx)) }
+    var showLog by remember { mutableStateOf(false) }
+    // Proposta suite a fine separazione: mostrata una volta per separazione
+    // appena completata, chiudibile, mai riproposta a ogni apertura o quando
+    // si riapre una separazione dalla libreria.
+    var proposalDir by rememberSaveable { mutableStateOf<String?>(null) }
+    var proposalDismissed by rememberSaveable { mutableStateOf(false) }
+    var missingAppDialog by remember { mutableStateOf<Triple<File, String, String>?>(null) }
+    var libraryHandoff by remember { mutableStateOf<SongResult?>(null) }
+    var libraryQuery by rememberSaveable { mutableStateOf("") }
+    var librarySort by rememberSaveable {
+        mutableStateOf(ctx.getSharedPreferences("vocelibera", Context.MODE_PRIVATE)
+            .getString("library_sort", "recenti") ?: "recenti")
+    }
+    var expandedGroups by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var libraryDetail by remember { mutableStateOf<SongResult?>(null) }
+    var libraryDelete by remember { mutableStateOf<SongResult?>(null) }
+    // Motore remoto opzionale (v1.9.0): Locale è il default, Remoto solo
+    // su scelta esplicita + consenso privacy a ogni invio.
+    var remoteMode by remember { mutableStateOf(RemotePrefs.isRemote(ctx)) }
+    var remoteUrl by remember { mutableStateOf(RemotePrefs.url(ctx)) }
+    var remoteToken by remember { mutableStateOf(RemotePrefs.token(ctx)) }
+    var remoteTest by remember { mutableStateOf<String?>(null) }
+    var remoteTesting by remember { mutableStateOf(false) }
+    var showRemoteConsent by remember { mutableStateOf(false) }
+    // Player singleton dell'hub: sopravvive all'uscita dalla UI, la
+    // riproduzione continua nel PlaybackService (v2.0.1). Niente
+    // stop onDispose.
+    val player = MixerHub.player
+
+    // Sezione corrente (v2.1.0): Home all'avvio, ricordata a rotazione/
+    // mezza schermata. Tutto lo stato (canzone, modello, motore, libreria,
+    // mixer singleton) vive qui sopra le sezioni: cambiarla non perde
+    // niente e non ferma separazione, download, server o riproduzione.
+    var section by rememberSaveable { mutableStateOf("home") }
+    val sectionScroll = rememberScrollState()
+    LaunchedEffect(section) { sectionScroll.scrollTo(0) }
+    val serverRunning by ServerModeState.running.collectAsState()
+    val serverStatus by ServerModeState.status.collectAsState()
+    val playerPlaying by player.isPlaying.collectAsState()
+    // Back coerente: da una sezione si torna in Home; in Home decide la
+    // shell (conferma uscita). In Aspetto il contenuto non è composto.
+    BackHandler(enabled = section != "home") {
+        AppState.addLog("Back: sezione $section -> Home")
+        section = "home"
+    }
+
+    fun pickSong(uri: Uri) {
+        songUri = uri
+        val title = displayName(ctx, uri)
+        scope.launch {
+            val info = withContext(Dispatchers.IO) {
+                runCatching { probeAudio(ctx, uri, title) }.getOrNull()
+            }
+            songInfo = info ?: AudioInfo(title, 0, 44100, 2)
+            // Metadati sorgente (tag o nome file) mostrati prima di separare.
+            val meta = withContext(Dispatchers.IO) {
+                MetaReader.readFromUri(ctx, uri, title)
+            }
+            songMeta = meta
+            AppState.addLog("Canzone scelta: $title · metadati (${meta.source}): " +
+                meta.meta.displayTitle() +
+                (meta.meta.detailLine().takeIf { it.isNotBlank() }
+                    ?.let { " · $it" } ?: "") +
+                if (meta.cover != null) " · copertina sì" else "")
+        }
+    }
+
+    LaunchedEffect(incomingUri) {
+        if (incomingUri != null) {
+            section = "separa"
+            pickSong(incomingUri)
+        }
+    }
+    LaunchedEffect(work) {
+        val w = work
+        if (w is WorkState.Done) {
+            library = scanLibrary(ctx)
+            // Solo la prima volta per separazione: rientrando in UI con
+            // un altro brano in riproduzione non lo fermiamo ricaricando
+            // questo (v2.0.1).
+            if (MixerHub.consumeAutoResult(w.result)) {
+                result = w.result
+                MixerHub.load(w.result)
+            }
+            if (proposalDir != w.result.dir.absolutePath) {
+                proposalDir = w.result.dir.absolutePath
+                proposalDismissed = false
+                AppState.addLog("Suite: propongo AudioLibera per \"${w.result.title}\"")
+            }
+        }
+    }
+
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                ctx.contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            pickSong(uri)
+        }
+    }
+    val notifPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()) { }
+
+    // QR di configurazione server (v2.0.0): scansione con la fotocamera
+    // di sistema o import da immagine (screenshot/foto del QR).
+    fun applyServerQr(text: String?) {
+        val parsed = text?.let { parseQrPayload(it) }
+        if (parsed == null) {
+            Toast.makeText(ctx,
+                "QR non riconosciuto: inquadra il QR del server VoceLibera",
+                Toast.LENGTH_LONG).show()
+            AppState.addLog("QR server non riconosciuto")
+            return
+        }
+        remoteUrl = parsed.first
+        remoteToken = parsed.second
+        RemotePrefs.save(ctx, parsed.first, parsed.second)
+        remoteTest = null
+        AppState.addLog("Configurazione server da QR: ${parsed.first}")
+        Toast.makeText(ctx,
+            "Server configurato da QR: premi Test connessione",
+            Toast.LENGTH_LONG).show()
+    }
+    var qrPhotoFile by remember { mutableStateOf<File?>(null) }
+    val qrCamera = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture()) { ok ->
+        val f = qrPhotoFile
+        if (ok && f != null && f.exists()) {
+            scope.launch {
+                val text = withContext(Dispatchers.IO) {
+                    runCatching {
+                        decodeQrBitmap(BitmapFactory.decodeFile(f.absolutePath))
+                    }.getOrNull()
+                }
+                runCatching { f.delete() }
+                applyServerQr(text)
+            }
+        }
+    }
+    val qrImport = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val text = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ctx.contentResolver.openInputStream(uri)?.use { input ->
+                            decodeQrBitmap(BitmapFactory.decodeStream(input))
+                        }
+                    }.getOrNull()
+                }
+                applyServerQr(text)
+            }
+        }
+    }
+    fun launchQrCamera() {
+        val f = File(ctx.cacheDir, "qr-scan.jpg")
+        qrPhotoFile = f
+        val uri = FileProvider.getUriForFile(
+            ctx, ctx.packageName + ".fileprovider", f)
+        runCatching { qrCamera.launch(uri) }.onFailure {
+            Toast.makeText(ctx,
+                "Fotocamera non disponibile: importa la foto del QR",
+                Toast.LENGTH_LONG).show()
+        }
+    }
+    // Categorie v2.1.0: barra fissa in alto (Home/Separa/Libreria/
+    // Motore-Server), contenuto scorrevole a piena altezza sotto di lei
+    // fino al bordo inferiore. Nessuna zona morta in basso: insets e
+    // 108dp trasparenti di fine scroll sono padding INTERNO al
+    // contenuto, così l'ultimo elemento si legge sopra il gear ma
+    // tutto scorre visibile dietro/intorno a lui.
+    val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxWidth().padding(PaddingValues(
+                start = 18.dp, end = 18.dp,
+                top = insets.calculateTopPadding() + 14.dp, bottom = 10.dp)),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // Header
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(54.dp).clip(RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Mic, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(30.dp))
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("VoceLibera", style = MaterialTheme.typography.headlineMedium, maxLines = 1, softWrap = false)
+                    Text("Voce e base separate sul telefono · offline · senza account",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            // Chip categoria: FlowRow, vanno a capo interi con carattere
+            // grande o mezza schermata; etichette sempre su una riga.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    Triple("home", "Home", Icons.Filled.Home),
+                    Triple("separa", "Separa", Icons.Filled.Mic),
+                    Triple("libreria", "Libreria", Icons.Filled.LibraryMusic),
+                    Triple("motore", "Motore/Server", Icons.Filled.Memory),
+                ).forEach { (id, label, icon) ->
+                    FilterChip(
+                        selected = section == id,
+                        onClick = {
+                            if (section != id) {
+                                section = id
+                                AppState.addLog("Sezione: $label")
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(icon, contentDescription = null,
+                                modifier = Modifier.size(18.dp))
+                        },
+                        label = { SingleLineLabel(label) },
+                    )
+                }
+            }
+        }
+        Column(
+            Modifier.weight(1f).fillMaxWidth()
+                .verticalScroll(sectionScroll)
+                .padding(PaddingValues(
+                    start = 18.dp, end = 18.dp, top = 6.dp,
+                    bottom = insets.calculateBottomPadding() + 108.dp)),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            when (section) {
+                "separa" -> {
+            // SEPARA (v2.1.0): scelta rapida modello/motore qui, gestione
+            // completa (download, benchmark, URL/token, server) in
+            // Motore/Server. Stesso stato condiviso: nessuna preferenza
+            // duplicata o persa cambiando sezione.
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("1 · Modello e motore",
+                        style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Models.ALL.forEach { spec ->
+                            FilterChip(
+                                selected = selectedModel.id == spec.id,
+                                onClick = { selectedModel = spec },
+                                label = {
+                                    SingleLineLabel("${spec.label} · ${spec.sizeMb}")
+                                },
+                            )
+                        }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !remoteMode,
+                            onClick = {
+                                remoteMode = false
+                                RemotePrefs.setRemote(ctx, false)
+                                AppState.addLog("Motore: Locale (offline sul telefono)")
+                            },
+                            label = { SingleLineLabel("Locale · offline") },
+                        )
+                        FilterChip(
+                            selected = remoteMode,
+                            onClick = {
+                                remoteMode = true
+                                RemotePrefs.setRemote(ctx, true)
+                                AppState.addLog("Motore: Remoto (server tuo)")
+                            },
+                            label = { SingleLineLabel("Remoto · server tuo") },
+                        )
+                    }
+                    val modelReadySepara = remember(modelTick, selectedModel) {
+                        Models.isDownloaded(ctx, selectedModel)
+                    }
+                    Text(
+                        when {
+                            remoteMode && normalizeRemoteUrl(remoteUrl) != null &&
+                                remoteToken.isNotBlank() ->
+                                "Remoto pronto: ${remoteHostLabel(normalizeRemoteUrl(remoteUrl)!!)}" +
+                                    " · modello ${selectedModel.label}. " +
+                                    "Consenso chiesto a ogni invio."
+                            remoteMode ->
+                                "Remoto da configurare: imposta URL e token " +
+                                    "(o scansiona il QR) in Motore/Server."
+                            modelReadySepara ->
+                                "Locale offline · modello ${selectedModel.label} pronto."
+                            else ->
+                                "Locale offline · modello ${selectedModel.label} " +
+                                    "da scaricare in Motore/Server."
+                        },
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { section = "motore" }) {
+                        SingleLineLabel("Gestisci in Motore/Server")
+                    }
+                }
+            }
+
+            // 2) Canzone
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("2 · Scegli la canzone", style = MaterialTheme.typography.titleMedium)
+                    val info = songInfo
+                    if (info != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val coverBmp = remember(songMeta?.cover) {
+                                songMeta?.cover?.let {
+                                    runCatching {
+                                        BitmapFactory.decodeByteArray(it, 0, it.size)
+                                    }.getOrNull()
+                                }
+                            }
+                            Box(
+                                Modifier.size(52.dp).clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (coverBmp != null) Image(
+                                    coverBmp.asImageBitmap(),
+                                    contentDescription = "Copertina",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale =
+                                        androidx.compose.ui.layout.ContentScale.Crop)
+                                else Icon(Icons.Filled.MusicNote,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    songMeta?.meta?.displayTitle()
+                                        ?.ifBlank { info.title } ?: info.title,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Bold)
+                                val detail = songMeta?.meta?.detailLine().orEmpty()
+                                if (detail.isNotBlank()) Text(detail,
+                                    style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    buildString {
+                                        if (info.durationMs > 0) append(fmtTime(info.durationMs))
+                                        append(" · ${info.sampleRate} Hz · ${info.channels} canali")
+                                        songMeta?.source?.let { append(" · metadati: $it") }
+                                    },
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    } else {
+                        Text("MP3, M4A, FLAC, WAV, OGG… La canzone non lascia mai il telefono.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { picker.launch(arrayOf("audio/*")) }) {
+                            SingleLineLabel(if (info == null) "Scegli file audio" else "Cambia canzone")
+                        }
+                        val running = work is WorkState.Running
+                        val remoteReady = normalizeRemoteUrl(remoteUrl) != null &&
+                            remoteToken.isNotBlank()
+                        Button(
+                            enabled = info != null && songUri != null && !running &&
+                                if (remoteMode) remoteReady
+                                else Models.isDownloaded(ctx, selectedModel),
+                            onClick = {
+                                if (remoteMode) {
+                                    // Consenso privacy a OGNI invio remoto.
+                                    showRemoteConsent = true
+                                } else {
+                                    if (Build.VERSION.SDK_INT >= 33) {
+                                        notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    MixerHub.stop(ctx)
+                                    SeparationService.start(
+                                        ctx, songUri!!, info!!.title, selectedModel.id)
+                                }
+                            },
+                        ) {
+                            SingleLineLabel(if (remoteMode) "Separa sul server"
+                                else "Separa voce e base")
+                        }
+                    }
+                    if (info != null && !remoteMode &&
+                        !Models.isDownloaded(ctx, selectedModel)) {
+                        Text("Prima scarica il modello in Motore/Server.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (info != null && remoteMode &&
+                        (normalizeRemoteUrl(remoteUrl) == null ||
+                            remoteToken.isBlank())) {
+                        Text("Imposta URL e token del server in Motore/Server.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    when (val w = work) {
+                        is WorkState.Running -> {
+                            ExpressiveProgress(w.progress, w.label)
+                            Text("Puoi cambiare schermata: continua in background con notifica.",
+                                style = MaterialTheme.typography.bodySmall)
+                            OutlinedButton(onClick = { SeparationService.cancel(ctx) }) {
+                                Text("Annulla separazione")
+                            }
+                        }
+                        is WorkState.Error -> Text("⚠️ ${w.message}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error)
+                        else -> {}
+                    }
+                }
+            }
+
+            // Prestazioni a scomparsa (v2.2.0): grafico CPU/RAM in
+            // tempo reale durante separazione locale e benchmark.
+            PerformanceCard()
+
+            // Consenso privacy motore remoto: a ogni invio, mai silenzioso.
+            if (showRemoteConsent && songUri != null && songInfo != null) {
+                val normalized = normalizeRemoteUrl(remoteUrl)
+                AlertDialog(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(32.dp),
+                    onDismissRequest = { showRemoteConsent = false },
+                    title = { Text("Inviare al server?") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("La canzone \"${songInfo!!.title}\" lascerà " +
+                                "questo telefono e sarà inviata a " +
+                                "${normalized?.let { remoteHostLabel(it) } ?: remoteUrl} " +
+                                "per la separazione (modello ${selectedModel.label}).",
+                                style = MaterialTheme.typography.bodyMedium)
+                            Text("Chi gestisce quel server può vedere il file: " +
+                                "usalo solo se è tuo o di fiducia. A fine " +
+                                "lavoro l'app scarica base e voce e chiede " +
+                                "al server di cancellare il job.",
+                                style = MaterialTheme.typography.bodySmall)
+                            if (normalized != null && isCleartextHttp(normalized)) {
+                                Text("⚠️ Connessione HTTP in chiaro: adatta " +
+                                    "solo alla rete locale di casa. Fuori " +
+                                    "casa usa HTTPS o VPN.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(onClick = {
+                            showRemoteConsent = false
+                            RemotePrefs.save(ctx, remoteUrl, remoteToken)
+                            if (Build.VERSION.SDK_INT >= 33) {
+                                notifPermission.launch(
+                                    Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            MixerHub.stop(ctx)
+                            AppState.addLog("Consenso invio remoto dato per " +
+                                "\"${songInfo!!.title}\"")
+                            SeparationService.start(
+                                ctx, songUri!!, songInfo!!.title,
+                                selectedModel.id, remote = true)
+                        }) { Text("Invia e separa") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showRemoteConsent = false }) {
+                            Text("Annulla")
+                        }
+                    },
+                )
+            }
+
+            // Proposta automatica suite (v1.3): solo a separazione appena
+            // completata, chiudibile con "Non ora".
+            val resForProposal = result
+            if (resForProposal != null && !proposalDismissed &&
+                proposalDir == resForProposal.dir.absolutePath
+            ) {
+                val audioLiberaInstalled = remember(resForProposal.dir) {
+                    isSuiteAppInstalled(ctx, PKG_AUDIOLIBERA)
+                }
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Separazione pronta 🎉 Vuoi rifinirla in AudioLibera?",
+                            style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (audioLiberaInstalled)
+                                "Puoi aprire subito base o voce nell'editor audio " +
+                                    "della suite per tagli, silenzi, rumore ed export."
+                            else
+                                "AudioLibera non è installata: la trovi in " +
+                                    "Aspetto → Le tue app. Intanto puoi condividere " +
+                                    "il file normalmente.",
+                            style = MaterialTheme.typography.bodySmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                proposalDismissed = true
+                                launchSuiteHandoff(ctx, scope, resForProposal.baseWav,
+                                    "${resForProposal.title} - base",
+                                    PKG_AUDIOLIBERA, "AudioLibera",
+                                    resForProposal.meta, "base",
+                                    resForProposal.coverFile) { f, t ->
+                                    missingAppDialog = Triple(f, t, "AudioLibera")
+                                }
+                            }) {
+                                Icon(Icons.Filled.Edit, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                SingleLineLabel("Apri la base in AudioLibera")
+                            }
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = {
+                                proposalDismissed = true
+                                launchSuiteHandoff(ctx, scope, resForProposal.voceWav,
+                                    "${resForProposal.title} - voce",
+                                    PKG_AUDIOLIBERA, "AudioLibera",
+                                    resForProposal.meta, "voce",
+                                    resForProposal.coverFile) { f, t ->
+                                    missingAppDialog = Triple(f, t, "AudioLibera")
+                                }
+                            }) { SingleLineLabel("Apri la voce in AudioLibera") }
+                            TextButton(onClick = {
+                                proposalDismissed = true
+                                AppState.addLog("Suite: proposta AudioLibera chiusa")
+                            }) { Text("Non ora") }
+                        }
+                    }
+                }
+            }
+
+            // 3) Mixer
+            val res = result
+            if (res != null) {
+                MixerCard(res, player) { updated ->
+                    result = updated
+                    MixerHub.updateResult(updated)
+                    library = scanLibrary(ctx)
+                }
+            }
+                }
+                "libreria" -> {
+            // Libreria separazioni completa (v1.8.0): ricerca multi-termine,
+            // ordinamento, duplicati raggruppati in versioni, dettaglio con
+            // tutte le azioni senza riseparare.
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.LibraryMusic, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Le tue separazioni",
+                                style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                if (library.isEmpty()) "Nessuna separazione salvata."
+                                else "${library.size} separazioni · " +
+                                    fmtBytes(library.sumOf { dirSizeBytes(it.dir) }) +
+                                    " sul telefono",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (library.isEmpty()) {
+                        Text("Quando separi una canzone, base e voce restano " +
+                            "qui: potrai riaprire il mixer, recuperare solo " +
+                            "base o solo voce, esportare e inviare alle altre " +
+                            "app senza rifare la separazione.",
+                            style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        OutlinedTextField(
+                            value = libraryQuery,
+                            onValueChange = { libraryQuery = it },
+                            label = { Text("Cerca artista, titolo, album, anno, genere") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("recenti" to "Recenti", "artista" to "Artista",
+                                "titolo" to "Titolo", "album" to "Album").forEach { (id, label) ->
+                                FilterChip(
+                                    selected = librarySort == id,
+                                    onClick = {
+                                        librarySort = id
+                                        ctx.getSharedPreferences("vocelibera",
+                                            Context.MODE_PRIVATE).edit()
+                                            .putString("library_sort", id).apply()
+                                    },
+                                    label = { SingleLineLabel(label) })
+                            }
+                        }
+                        val terms = normSearch(libraryQuery).split(" ")
+                            .filter { it.isNotBlank() }
+                        val filtered = library.filter { item ->
+                            val hay = normSearch(listOf(item.title, item.meta.artist,
+                                item.meta.title, item.meta.album, item.meta.year,
+                                item.meta.genre, item.modelLabel).joinToString(" "))
+                            terms.all { hay.contains(it) }
+                        }
+                        val groups = filtered.groupBy { songGroupKey(it) }.values
+                            .map { versions ->
+                                versions.sortedByDescending { it.dir.lastModified() }
+                            }
+                        val sortedGroups = when (librarySort) {
+                            "artista" -> groups.sortedWith(compareBy(
+                                { normSearch(it.first().meta.artist) },
+                                { normSearch(it.first().meta.title.ifBlank { it.first().title }) }))
+                            "titolo" -> groups.sortedBy {
+                                normSearch(it.first().meta.title.ifBlank { it.first().title }) }
+                            "album" -> groups.sortedWith(compareBy(
+                                { normSearch(it.first().meta.album) },
+                                { normSearch(it.first().meta.artist) },
+                                { normSearch(it.first().meta.title.ifBlank { it.first().title }) }))
+                            else -> groups.sortedByDescending {
+                                it.maxOf { v -> v.dir.lastModified() } }
+                        }
+                        if (sortedGroups.isEmpty()) {
+                            Text("Nessuna separazione corrisponde alla ricerca.",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        sortedGroups.forEach { versions ->
+                            val rep = versions.first()
+                            val key = songGroupKey(rep)
+                            val expanded = key in expandedGroups || versions.size == 1
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CoverThumb(rep.coverFile, 56)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(rep.title, fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.bodyLarge)
+                                        val detail = rep.meta.detailLine()
+                                        if (detail.isNotBlank()) Text(detail,
+                                            style = MaterialTheme.typography.bodySmall)
+                                        Text(
+                                            "${fmtTime(rep.durationMs)} · " +
+                                                if (versions.size > 1)
+                                                    "${versions.size} versioni · " +
+                                                        fmtBytes(versions.sumOf { dirSizeBytes(it.dir) })
+                                                else "modello ${rep.modelLabel} · " +
+                                                    fmtBytes(dirSizeBytes(rep.dir)),
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    if (versions.size > 1) {
+                                        OutlinedButton(onClick = {
+                                            expandedGroups =
+                                                if (key in expandedGroups)
+                                                    expandedGroups - key
+                                                else expandedGroups + key
+                                        }) {
+                                            Text(if (key in expandedGroups) "Chiudi"
+                                                else "Versioni")
+                                        }
+                                    }
+                                }
+                                if (expanded) {
+                                    versions.forEachIndexed { idx, item ->
+                                        Column(
+                                            Modifier.padding(start = if (versions.size > 1) 12.dp else 0.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            if (versions.size > 1) Text(
+                                                "Versione ${versions.size - idx} · " +
+                                                    "${fmtDate(item.dir.lastModified())} · " +
+                                                    "modello ${item.modelLabel} · " +
+                                                    fmtBytes(dirSizeBytes(item.dir)),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Bold)
+                                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Button(onClick = {
+                                                    result = item
+                                                    MixerHub.load(item)
+                                                    AppState.addLog(
+                                                        "Libreria: apro mixer \"${item.title}\"")
+                                                }) { SingleLineLabel("Apri mixer") }
+                                                OutlinedButton(onClick = { libraryDetail = item }) {
+                                                    SingleLineLabel("Dettaglio e azioni")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+                }
+                "motore" -> {
+            // 1) Modello
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Modello IA sul telefono",
+                        style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Models.ALL.forEach { spec ->
+                            FilterChip(
+                                selected = selectedModel.id == spec.id,
+                                onClick = { selectedModel = spec },
+                                label = { SingleLineLabel("${spec.label} · ${spec.sizeMb}") },
+                            )
+                        }
+                    }
+                    Text(selectedModel.description, style = MaterialTheme.typography.bodySmall)
+                    val downloaded = remember(modelTick, selectedModel) {
+                        Models.isDownloaded(ctx, selectedModel)
+                    }
+                    val progress = downloadProgress[selectedModel.id]
+                    when {
+                        progress != null -> {
+                            ExpressiveProgress(progress, "Scarico il modello… poi funzionerà offline.")
+                            OutlinedButton(onClick = { Models.downloadCancelled = true }) {
+                                Text("Annulla download")
+                            }
+                        }
+                        downloaded -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("✅ Modello pronto, tutto offline.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f))
+                                IconButton(onClick = {
+                                    Models.delete(ctx, selectedModel); modelTick++
+                                    AppState.addLog("Modello ${selectedModel.label} eliminato.")
+                                }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "Elimina modello")
+                                }
+                            }
+                            val engineLabel = remember(benchTick, selectedModel) {
+                                EnginePrefs.get(ctx, selectedModel.id).label +
+                                    if (EnginePrefs.has(ctx, selectedModel.id))
+                                        " · dal benchmark" else " · default"
+                            }
+                            Text("Motore: $engineLabel",
+                                style = MaterialTheme.typography.bodySmall)
+                            OutlinedButton(
+                                enabled = !benchRunning,
+                                onClick = {
+                                    benchRunning = true
+                                    scope.launch {
+                                        AppState.addLog("Benchmark motore ${selectedModel.label}…")
+                                        PerformanceMonitor.start(
+                                            ctx, "benchmark Boost",
+                                            "benchmark motori")
+                                        val results = try {
+                                            withContext(Dispatchers.Default) {
+                                                MdxEngine.benchmark(
+                                                    Models.file(ctx, selectedModel),
+                                                    selectedModel,
+                                                ) { line ->
+                                                    AppState.addLog(line)
+                                                    // "Benchmark CPU…: 1234 ms/blocco"
+                                                    val ms = Regex(
+                                                        "(\\d+) ms/blocco")
+                                                        .find(line)?.groupValues
+                                                        ?.get(1)?.toLongOrNull()
+                                                    if (ms != null) {
+                                                        PerformanceMonitor
+                                                            .updateBenchmarkMs(ms)
+                                                        PerformanceMonitor.setEngine(
+                                                            line.substringBefore(":")
+                                                                .removePrefix(
+                                                                    "Benchmark "))
+                                                    }
+                                                }
+                                            }
+                                        } finally {
+                                            PerformanceMonitor.stop()
+                                        }
+                                        benchRunning = false
+                                        val best = results.firstOrNull()
+                                        if (best != null) {
+                                            EnginePrefs.set(ctx, selectedModel.id, best.first)
+                                            benchTick++
+                                            AppState.addLog(
+                                                "Motore più veloce: ${best.first.label} " +
+                                                    "(${best.second} ms/blocco), salvato.")
+                                            Toast.makeText(ctx,
+                                                "Motore Boost: ${best.first.label}",
+                                                Toast.LENGTH_LONG).show()
+                                        } else {
+                                            Toast.makeText(ctx,
+                                                "Benchmark non riuscito, vedi registro",
+                                                Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                },
+                            ) {
+                                Text(if (benchRunning) "Benchmark in corso…"
+                                    else "🚀 Test velocità motore (Boost)")
+                            }
+                        }
+                        else -> Button(onClick = {
+                            scope.launch {
+                                val r = Models.download(ctx, selectedModel)
+                                modelTick++
+                                r.onSuccess {
+                                    AppState.addLog("Modello ${selectedModel.label} scaricato e verificato (SHA-256).")
+                                    Toast.makeText(ctx, "Modello pronto 🎤", Toast.LENGTH_SHORT).show()
+                                }.onFailure {
+                                    AppState.addLog("Download modello fallito: ${it.message}")
+                                    Toast.makeText(ctx, "Download fallito: ${it.message}",
+                                        Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }) {
+                            Icon(Icons.Filled.CloudDownload, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Scarica modello (${selectedModel.sizeMb})")
+                        }
+                    }
+                }
+            }
+
+            // Motore di separazione (v1.9.0): Locale default/offline,
+            // Remoto opzionale sul tuo server (PC/Cloud Run) per
+            // dispositivi poco potenti. Consenso a ogni invio.
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Motore di separazione",
+                        style = MaterialTheme.typography.titleMedium)
+                    // FlowRow: con carattere grande i chip vanno a capo
+                    // interi invece di comprimere le etichette.
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = !remoteMode,
+                            onClick = {
+                                remoteMode = false
+                                RemotePrefs.setRemote(ctx, false)
+                                AppState.addLog("Motore: Locale (offline sul telefono)")
+                            },
+                            label = { SingleLineLabel("Locale · offline") },
+                        )
+                        FilterChip(
+                            selected = remoteMode,
+                            onClick = {
+                                remoteMode = true
+                                RemotePrefs.setRemote(ctx, true)
+                                AppState.addLog("Motore: Remoto (server tuo)")
+                            },
+                            label = { SingleLineLabel("Remoto · server tuo") },
+                        )
+                    }
+                    if (!remoteMode) {
+                        Text("Predefinito: tutto sul telefono, la canzone non " +
+                            "lascia mai il dispositivo.",
+                            style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text("Per telefoni/tablet poco potenti: la canzone " +
+                            "viene inviata al TUO server VoceLibera (PC di " +
+                            "casa o Cloud Run), separata lì con lo stesso " +
+                            "modello scelto in Separa e base/voce tornano in " +
+                            "libreria. Ti chiederò conferma a ogni invio.",
+                            style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(
+                            value = remoteUrl,
+                            onValueChange = { remoteUrl = it },
+                            label = { Text("URL server (es. http://192.168.1.20:8765)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = remoteToken,
+                            onValueChange = { remoteToken = it },
+                            label = { Text("Token del server") },
+                            singleLine = true,
+                            visualTransformation =
+                                androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        val normalized = normalizeRemoteUrl(remoteUrl)
+                        if (normalized != null && isCleartextHttp(normalized)) {
+                            Text("⚠️ HTTP in chiaro: usalo solo in rete locale " +
+                                "fidata (casa tua). Fuori casa usa HTTPS o " +
+                                "una VPN (es. Tailscale): token e file in " +
+                                "HTTP sono leggibili sulla rete.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                enabled = !remoteTesting && normalized != null &&
+                                    remoteToken.isNotBlank(),
+                                onClick = {
+                                    RemotePrefs.save(ctx, remoteUrl, remoteToken)
+                                    remoteTesting = true
+                                    remoteTest = "Provo la connessione…"
+                                    scope.launch {
+                                        val r = withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                RemoteClient(normalized!!, remoteToken.trim())
+                                                    .testConnection()
+                                            }
+                                        }
+                                        remoteTesting = false
+                                        r.onSuccess { cap ->
+                                            remoteTest = "✅ " + cap.summary()
+                                            AppState.addLog("Test server remoto: " +
+                                                cap.summary())
+                                        }.onFailure {
+                                            remoteTest = "⚠️ ${it.message}"
+                                            AppState.addLog("Test server remoto " +
+                                                "fallito: ${it.message}")
+                                        }
+                                    }
+                                },
+                            ) {
+                                Text(if (remoteTesting) "Provo…" else "Test connessione",
+                                    maxLines = 1, softWrap = false)
+                            }
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { launchQrCamera() },
+                                contentPadding = PaddingValues(
+                                    horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                Text("Scansiona QR server",
+                                    maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(
+                                onClick = { qrImport.launch(arrayOf("image/*")) },
+                                contentPadding = PaddingValues(
+                                    horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                Text("Importa QR da immagine",
+                                    maxLines = 1, softWrap = false)
+                            }
+                        }
+                        Text("Il QR lo mostra il telefono/PC server: " +
+                            "configura URL e token in un colpo solo.",
+                            style = MaterialTheme.typography.bodySmall)
+                        remoteTest?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text("Il pacchetto server (Windows/Linux/Docker/Cloud " +
+                            "Run) è nel file VoceLibera-Server.zip: avvialo sul " +
+                            "PC, copia qui URL e token che stampa.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+
+            // Modalità Server Android (v2.0.0): questo telefono separa
+            // per gli altri dispositivi (tablet come display).
+            ServerCard()
+
+            // Info + registro
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Come funziona", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Il modello MDX-Net di Ultimate Vocal Remover gira interamente " +
+                            "sul tuo telefono (ONNX Runtime): nessuna canzone viene caricata " +
+                            "su server, nessun account, nessuna pubblicità. La base è " +
+                            "prevista dalla rete neurale, la voce è ciò che resta del mix.\n" +
+                            "Metadati: artista, album, titolo, anno, traccia, genere e " +
+                            "copertina vengono letti dai tag del file (MP3 ID3, FLAC/OGG " +
+                            "Vorbis, M4A/MP4, WAV LIST INFO/id3) o dal nome " +
+                            "\"Artista - Titolo\", salvati in libreria e scritti negli " +
+                            "export WAV; puoi correggerli con il pulsante Metadati.\n" +
+                            "Consigli: file di buona qualità danno basi più pulite; cori e " +
+                            "riverberi forti possono lasciare residui. La separazione può " +
+                            "richiedere alcuni minuti e scaldare il telefono: è normale.",
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { showLog = !showLog }) {
+                        Text(if (showLog) "Nascondi registro" else "Mostra registro tecnico")
+                    }
+                    if (showLog) {
+                        Text(
+                            if (logLines.isEmpty()) "Registro vuoto."
+                            else logLines.joinToString("\n"),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace, fontSize = 11.sp))
+                    }
+                }
+            }
+                }
+                else -> {
+            // HOME (v2.1.0): panoramica, stato, azioni rapide, recenti.
+            // Nessuna funzione vive solo qui: ogni pulsante porta alla
+            // sezione giusta, dove restano le schede complete.
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Cosa vuoi fare?",
+                        style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { section = "separa" }) {
+                            Icon(Icons.Filled.Mic, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            SingleLineLabel("Separa una canzone")
+                        }
+                        OutlinedButton(onClick = { section = "libreria" }) {
+                            Icon(Icons.Filled.LibraryMusic, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            SingleLineLabel("Apri la libreria")
+                        }
+                        OutlinedButton(onClick = { section = "motore" }) {
+                            Icon(Icons.Filled.Memory, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            SingleLineLabel("Motore e server")
+                        }
+                        if (result != null) {
+                            OutlinedButton(onClick = { section = "separa" }) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                SingleLineLabel("Vai al mixer")
+                            }
+                        }
+                    }
+                    Text(
+                        "Separa: scegli canzone, modello e motore locale o " +
+                            "remoto, poi usa il mixer karaoke. Libreria: " +
+                            "tutte le separazioni salvate. Motore/Server: " +
+                            "modelli, benchmark Boost, server remoto e " +
+                            "questo telefono come server.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            // Stato in corso: separazione, download, benchmark, server.
+            when (val w = work) {
+                is WorkState.Running -> GlassCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Separazione in corso",
+                            style = MaterialTheme.typography.titleMedium)
+                        ExpressiveProgress(w.progress, w.label)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { section = "separa" }) {
+                                SingleLineLabel("Segui in Separa")
+                            }
+                            OutlinedButton(onClick = {
+                                SeparationService.cancel(ctx)
+                            }) { SingleLineLabel("Annulla separazione") }
+                        }
+                    }
+                }
+                is WorkState.Error -> GlassCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Ultima separazione non riuscita",
+                            style = MaterialTheme.typography.titleMedium)
+                        Text("⚠️ ${w.message}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error)
+                        OutlinedButton(onClick = { section = "separa" }) {
+                            SingleLineLabel("Riprova in Separa")
+                        }
+                    }
+                }
+                else -> {}
+            }
+
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Stato", style = MaterialTheme.typography.titleMedium)
+                    val modelReadyHome = remember(modelTick, selectedModel) {
+                        Models.isDownloaded(ctx, selectedModel)
+                    }
+                    Text(
+                        "Modello ${selectedModel.label}: " +
+                            if (modelReadyHome) "pronto sul telefono, tutto offline."
+                            else "da scaricare in Motore/Server " +
+                                "(${selectedModel.sizeMb}, una volta sola).",
+                        style = MaterialTheme.typography.bodyMedium)
+                    if (downloadProgress.isNotEmpty()) {
+                        Text("Download del modello in corso…",
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (benchRunning) {
+                        Text("Benchmark del motore (Boost) in corso…",
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Text(
+                        if (remoteMode)
+                            "Motore: Remoto (server tuo" +
+                                (normalizeRemoteUrl(remoteUrl)
+                                    ?.let { " · ${remoteHostLabel(it)}" } ?: "") +
+                                "). Consenso chiesto a ogni invio."
+                        else "Motore: Locale, la canzone non lascia il telefono.",
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Questo telefono come server: " +
+                            if (serverRunning) "acceso ($serverStatus)."
+                            else "spento.",
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        if (library.isEmpty())
+                            "Libreria: nessuna separazione salvata."
+                        else "Libreria: ${library.size} separazioni salvate.",
+                        style = MaterialTheme.typography.bodyMedium)
+                    val resHome = result
+                    if (resHome != null) {
+                        Text(
+                            "Nel mixer: \"${resHome.title}\"" +
+                                if (playerPlaying) " · in riproduzione."
+                                else " · in pausa o fermo.",
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Ultime separazioni",
+                        style = MaterialTheme.typography.titleMedium)
+                    if (library.isEmpty()) {
+                        Text("Nessuna separazione ancora: separa la prima " +
+                            "canzone e la ritroverai qui e in Libreria.",
+                            style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        library.take(3).forEach { item ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CoverThumb(item.coverFile, 52)
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(item.title, fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        "${fmtTime(item.durationMs)} · modello " +
+                                            "${item.modelLabel} · " +
+                                            fmtDate(item.dir.lastModified()),
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = {
+                                    result = item
+                                    MixerHub.load(item)
+                                    section = "separa"
+                                    AppState.addLog(
+                                        "Home: apro mixer \"${item.title}\"")
+                                }) { SingleLineLabel("Apri mixer") }
+                                OutlinedButton(onClick = { libraryDetail = item }) {
+                                    SingleLineLabel("Dettaglio e azioni")
+                                }
+                            }
+                        }
+                        OutlinedButton(onClick = { section = "libreria" }) {
+                            SingleLineLabel("Tutte le separazioni")
+                        }
+                    }
+                }
+            }
+                }
+            }
+            // Dettaglio separazione (v1.8.0): tutte le azioni sulla
+            // versione scelta, senza riseparare.
+            libraryDetail?.let { item ->
+                fun openMixer(baseGain: Float, voiceGain: Float, play: Boolean) {
+                    result = item
+                    MixerHub.load(item)
+                    player.baseGain.value = baseGain
+                    player.voiceGain.value = voiceGain
+                    if (play) {
+                        if (needsNotifPermission(ctx)) {
+                            notifPermission.launch(
+                                Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        MixerHub.play(ctx)
+                    }
+                    libraryDetail = null
+                }
+                fun exportStem(src: File, suffix: String) {
+                    scope.launch {
+                        val msg = withContext(Dispatchers.IO) {
+                            val tagged = prepareTaggedHandoffFile(
+                                ctx, src, item.meta, suffix, item.coverFile)
+                            saveToDownloads(ctx, tagged,
+                                exportFileName(item.meta, suffix))
+                        }
+                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+                fun shareStem(src: File, suffix: String) {
+                    scope.launch {
+                        val tagged = withContext(Dispatchers.IO) {
+                            prepareTaggedHandoffFile(
+                                ctx, src, item.meta, suffix, item.coverFile)
+                        }
+                        shareFile(ctx, tagged,
+                            exportFileName(item.meta, suffix).removeSuffix(".wav"))
+                    }
+                }
+                AlertDialog(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(32.dp),
+                    onDismissRequest = { libraryDetail = null },
+                    title = { Text(item.title) },
+                    text = {
+                        Column(Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CoverThumb(item.coverFile, 72)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    if (item.meta.artist.isNotBlank())
+                                        Text("Artista: ${item.meta.artist}",
+                                            style = MaterialTheme.typography.bodyMedium)
+                                    if (item.meta.album.isNotBlank())
+                                        Text("Album: ${item.meta.album}",
+                                            style = MaterialTheme.typography.bodyMedium)
+                                    val extra = listOfNotNull(
+                                        item.meta.year.takeIf { it.isNotBlank() }
+                                            ?.let { "Anno $it" },
+                                        item.meta.genre.takeIf { it.isNotBlank() },
+                                        item.meta.track.takeIf { it.isNotBlank() }
+                                            ?.let { "traccia $it" }).joinToString(" · ")
+                                    if (extra.isNotBlank()) Text(extra,
+                                        style = MaterialTheme.typography.bodySmall)
+                                    Text("${fmtTime(item.durationMs)} · modello " +
+                                        "${item.modelLabel} · " +
+                                        fmtBytes(dirSizeBytes(item.dir)),
+                                        style = MaterialTheme.typography.bodySmall)
+                                    Text("Separata il ${fmtDate(item.dir.lastModified())}",
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            Button(onClick = { openMixer(1f, 0.25f, false) },
+                                modifier = Modifier.fillMaxWidth()) {
+                                Text("Apri mixer / rifai il mix")
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { openMixer(1f, 0f, true) },
+                                    modifier = Modifier.weight(1f)) {
+                                    Text("▶ Solo base")
+                                }
+                                OutlinedButton(onClick = { openMixer(0f, 1f, true) },
+                                    modifier = Modifier.weight(1f)) {
+                                    Text("▶ Solo voce")
+                                }
+                            }
+                            Text("Esporta in Download/VoceLibera (WAV con metadati)",
+                                style = MaterialTheme.typography.titleSmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { exportStem(item.baseWav, "base") },
+                                    modifier = Modifier.weight(1f)) { Text("Base") }
+                                OutlinedButton(onClick = { exportStem(item.voceWav, "voce") },
+                                    modifier = Modifier.weight(1f)) { Text("Voce") }
+                                OutlinedButton(onClick = {
+                                    scope.launch {
+                                        val mix = withContext(Dispatchers.IO) {
+                                            exportMixWav(item, 1f, 0.25f)
+                                        }
+                                        exportStem(mix, "mix karaoke")
+                                    }
+                                }, modifier = Modifier.weight(1f)) { Text("Mix") }
+                            }
+                            Text("Condividi", style = MaterialTheme.typography.titleSmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { shareStem(item.baseWav, "base") },
+                                    modifier = Modifier.weight(1f)) { Text("Base") }
+                                OutlinedButton(onClick = { shareStem(item.voceWav, "voce") },
+                                    modifier = Modifier.weight(1f)) { Text("Voce") }
+                                OutlinedButton(onClick = {
+                                    scope.launch {
+                                        val mix = withContext(Dispatchers.IO) {
+                                            exportMixWav(item, 1f, 0.25f)
+                                        }
+                                        shareStem(mix, "mix karaoke")
+                                    }
+                                }, modifier = Modifier.weight(1f)) { Text("Mix") }
+                            }
+                            Text("Invia alle app della suite",
+                                style = MaterialTheme.typography.titleSmall)
+                            OutlinedButton(onClick = {
+                                libraryDetail = null; libraryHandoff = item
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Modifica in AudioLibera (base o voce)")
+                            }
+                            OutlinedButton(onClick = {
+                                libraryDetail = null
+                                launchKaraokeHandoff(ctx, scope, item) { f, t ->
+                                    missingAppDialog = Triple(f, t, "VideoLibera")
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Crea video karaoke in VideoLibera")
+                            }
+                            OutlinedButton(onClick = {
+                                libraryDetail = null
+                                launchKaraokeHandoff(ctx, scope, item,
+                                    PKG_KARAOKELIBERA, "KaraokeLibera") { f, t ->
+                                    missingAppDialog = Triple(f, t, "KaraokeLibera")
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Canta in KaraokeLibera (live/TV)")
+                            }
+                            OutlinedButton(onClick = {
+                                libraryDetail = null
+                                launchSuiteHandoff(ctx, scope, item.voceWav,
+                                    "${item.title} - voce",
+                                    PKG_TRASCRIVILIBERA, "TrascriviLibera",
+                                    item.meta, "voce", item.coverFile) { f, t ->
+                                    missingAppDialog = Triple(f, t, "TrascriviLibera")
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Trascrivi la voce in TrascriviLibera")
+                            }
+                            OutlinedButton(onClick = {
+                                libraryDetail = null; metaEditTarget = item
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Metadati (titolo, artista, album…)")
+                            }
+                            OutlinedButton(onClick = {
+                                libraryDetail = null; libraryDelete = item
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Filled.Delete, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Elimina separazione")
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { libraryDetail = null }) {
+                            Text("Chiudi")
+                        }
+                    },
+                )
+            }
+
+            // Eliminazione con conferma e spazio liberato (v1.8.0).
+            libraryDelete?.let { item ->
+                AlertDialog(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(32.dp),
+                    onDismissRequest = { libraryDelete = null },
+                    title = { Text("Eliminare questa separazione?") },
+                    text = {
+                        Text("\"${item.title}\" (${fmtDate(item.dir.lastModified())})\n\n" +
+                            "Base e voce salvate verranno cancellate e libererai " +
+                            fmtBytes(dirSizeBytes(item.dir)) +
+                            ". Per riaverle dovrai separare di nuovo la canzone. " +
+                            "I file già esportati in Download non vengono toccati.")
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            if (result?.dir == item.dir ||
+                                MixerHub.result?.dir == item.dir) {
+                                MixerHub.stop(ctx)
+                                MixerHub.clearResultIf(item.dir)
+                                if (result?.dir == item.dir) result = null
+                            }
+                            val ok = item.dir.deleteRecursively()
+                            AppState.addLog(
+                                "Libreria: eliminata \"${item.title}\" (ok=$ok)")
+                            libraryDelete = null
+                            library = scanLibrary(ctx)
+                            Toast.makeText(ctx,
+                                if (ok) "Separazione eliminata"
+                                else "Eliminazione non riuscita, vedi registro",
+                                Toast.LENGTH_LONG).show()
+                        }) { Text("Elimina") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { libraryDelete = null }) {
+                            Text("Annulla")
+                        }
+                    },
+                )
+            }
+
+            // Scheda metadati dalla libreria
+            metaEditTarget?.let { item ->
+                MetaEditDialog(
+                    initial = item.meta,
+                    onDismiss = { metaEditTarget = null },
+                    onSave = { edited ->
+                        val updated = saveMeta(item, edited)
+                        metaEditTarget = null
+                        MixerHub.updateResult(updated)
+                        if (result?.dir == updated.dir) result = updated
+                        library = scanLibrary(ctx)
+                        Toast.makeText(ctx, "Metadati salvati",
+                            Toast.LENGTH_SHORT).show()
+                    },
+                )
+            }
+
+            // Scelta stem dalla libreria per AudioLibera
+            libraryHandoff?.let { item ->
+                AlertDialog(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(32.dp),
+                    onDismissRequest = { libraryHandoff = null },
+                    title = { Text("Modifica in AudioLibera") },
+                    text = { Text("Cosa vuoi aprire nell'editor per \"${item.title}\"?") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            libraryHandoff = null
+                            launchSuiteHandoff(ctx, scope, item.baseWav,
+                                "${item.title} - base",
+                                PKG_AUDIOLIBERA, "AudioLibera",
+                                item.meta, "base", item.coverFile) { f, t ->
+                                missingAppDialog = Triple(f, t, "AudioLibera")
+                            }
+                        }) { Text("Base") }
+                    },
+                    dismissButton = {
+                        Row {
+                            TextButton(onClick = {
+                                libraryHandoff = null
+                                launchSuiteHandoff(ctx, scope, item.voceWav,
+                                    "${item.title} - voce",
+                                    PKG_AUDIOLIBERA, "AudioLibera",
+                                    item.meta, "voce", item.coverFile) { f, t ->
+                                    missingAppDialog = Triple(f, t, "AudioLibera")
+                                }
+                            }) { Text("Voce") }
+                            TextButton(onClick = { libraryHandoff = null }) {
+                                Text("Annulla")
+                            }
+                        }
+                    },
+                )
+            }
+
+            // App suite di destinazione non installata: messaggio chiaro e
+            // alternativa condivisione normale, nessun crash.
+            missingAppDialog?.let { (file, title, appName) ->
+                AlertDialog(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(32.dp),
+                    onDismissRequest = { missingAppDialog = null },
+                    title = { Text("$appName non installata") },
+                    text = {
+                        Text("Per aprire \"$title\" direttamente serve $appName, " +
+                            "che non risulta installata. La trovi in Aspetto → " +
+                            "Le tue app. Intanto puoi condividere il file con " +
+                            "un'altra app.")
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            missingAppDialog = null
+                            AppState.addLog("Suite: ripiego condivisione normale per \"$title\"")
+                            shareFile(ctx, file, title)
+                        }) { Text("Condividi normalmente") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { missingAppDialog = null }) {
+                            Text("Chiudi")
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** Stepper chiaro -/+ con reset: testi mai tagliati, target grandi. */
+@Composable
+private fun StepperRow(label: String, valueText: String,
+                       onMinus: () -> Unit, onPlus: () -> Unit,
+                       onReset: () -> Unit, minusEnabled: Boolean = true,
+                       plusEnabled: Boolean = true) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onMinus, enabled = minusEnabled,
+                modifier = Modifier.weight(1f)) {
+                Text("−", fontSize = 20.sp, maxLines = 1)
+            }
+            Text(valueText, style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1.4f), maxLines = 2)
+            OutlinedButton(onClick = onPlus, enabled = plusEnabled,
+                modifier = Modifier.weight(1f)) {
+                Text("+", fontSize = 20.sp, maxLines = 1)
+            }
+            OutlinedButton(onClick = onReset,
+                modifier = Modifier.weight(1.2f)) {
+                Text("Reset", maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MixerCard(
+    result: SongResult, player: MixerPlayer,
+    onMetaSaved: (SongResult) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isPlaying by player.isPlaying.collectAsState()
+    val isPaused by player.paused.collectAsState()
+    val sessionActive by player.active.collectAsState()
+    val position by player.positionMs.collectAsState()
+    val duration by player.durationMs.collectAsState()
+    val voiceGain by player.voiceGain.collectAsState()
+    val baseGain by player.baseGain.collectAsState()
+    val loopA by player.loopA.collectAsState()
+    val loopB by player.loopB.collectAsState()
+    val semitones by player.semitones.collectAsState()
+    val tempoPct by player.tempoPercent.collectAsState()
+    val playerError by player.error.collectAsState()
+    // Tonalità/tempo ricordati per questo brano.
+    LaunchedEffect(result.dir.absolutePath) {
+        val (st, tp) = PitchTempoPrefs.get(ctx, result.dir.name)
+        player.setPitchTempo(st, tp)
+        if (st != 0 || tp != 100) AppState.addLog(
+            "Mixer: ripristino tonalità/tempo salvati per \"${result.title}\" " +
+                "(${if (st > 0) "+" else ""}$st st, $tp%)")
+    }
+    fun applyPitchTempo(st: Int, tp: Int) {
+        player.setPitchTempo(st, tp)
+        PitchTempoPrefs.set(ctx, result.dir.name,
+            player.semitones.value, player.tempoPercent.value)
+    }
+    val notifPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()) { }
+    var seeking by remember { mutableStateOf<Float?>(null) }
+    var missingAppDialog by remember { mutableStateOf<Triple<File, String, String>?>(null) }
+    var showMetaEdit by remember { mutableStateOf(false) }
+    val audioLiberaInstalled = remember { isSuiteAppInstalled(ctx, PKG_AUDIOLIBERA) }
+    val trascriviInstalled = remember { isSuiteAppInstalled(ctx, PKG_TRASCRIVILIBERA) }
+
+    GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(32.dp)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("3 · Mixer karaoke", style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CoverThumb(result.coverFile, 64)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(result.title, style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Bold)
+                    val detail = result.meta.detailLine()
+                    if (detail.isNotBlank()) Text(detail,
+                        style = MaterialTheme.typography.bodySmall)
+                    if (result.elapsedMs > 0) {
+                        Text("Separata in ${result.elapsedMs / 1000}s · modello ${result.modelLabel}",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            OutlinedButton(onClick = { showMetaEdit = true }) {
+                Icon(Icons.Filled.Edit, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Metadati (titolo, artista, album…)")
+            }
+            if (showMetaEdit) {
+                MetaEditDialog(
+                    initial = result.meta,
+                    onDismiss = { showMetaEdit = false },
+                    onSave = { edited ->
+                        showMetaEdit = false
+                        onMetaSaved(saveMeta(result, edited))
+                        Toast.makeText(ctx, "Metadati salvati",
+                            Toast.LENGTH_SHORT).show()
+                    },
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = {
+                        if (isPlaying) MixerHub.pause()
+                        else {
+                            if (needsNotifPermission(ctx)) {
+                                notifPermission.launch(
+                                    Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            MixerHub.play(ctx)
+                        }
+                    },
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Icon(
+                        if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (isPlaying) "Pausa" else "Riproduci")
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isPlaying) "Pausa" else "Ascolta")
+                }
+                Spacer(Modifier.width(12.dp))
+                Text("${fmtTime(seeking?.toLong() ?: position)} / ${fmtTime(duration)}",
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+            if (sessionActive) Text(
+                if (isPlaying)
+                    "▶ Riproduzione in background: puoi uscire dall'app, " +
+                        "controlli in notifica, schermata di blocco e cuffie."
+                else if (isPaused)
+                    "⏸ In pausa: riprendi da qui, dalla notifica o dalle " +
+                        "cuffie. Dopo 5 minuti di pausa il servizio si " +
+                        "chiude conservando la posizione."
+                else "",
+                style = MaterialTheme.typography.bodySmall)
+            Slider(
+                value = (seeking ?: position.toFloat()),
+                onValueChange = { seeking = it },
+                onValueChangeFinished = {
+                    seeking?.let { player.seekTo(it.toLong()) }
+                    seeking = null
+                },
+                valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
+            )
+
+            // Preset karaoke
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = voiceGain == 0f && baseGain == 1f,
+                    onClick = { player.voiceGain.value = 0f; player.baseGain.value = 1f },
+                    label = { SingleLineLabel("🎤 Karaoke") })
+                FilterChip(
+                    selected = voiceGain == 0.25f && baseGain == 1f,
+                    onClick = { player.voiceGain.value = 0.25f; player.baseGain.value = 1f },
+                    label = { SingleLineLabel("Voce guida") })
+                FilterChip(
+                    selected = voiceGain == 1f && baseGain == 1f,
+                    onClick = { player.voiceGain.value = 1f; player.baseGain.value = 1f },
+                    label = { SingleLineLabel("Originale") })
+                FilterChip(
+                    selected = voiceGain == 1f && baseGain == 0f,
+                    onClick = { player.voiceGain.value = 1f; player.baseGain.value = 0f },
+                    label = { SingleLineLabel("Solo voce") })
+            }
+
+            Text("Voce ${(voiceGain * 100).toInt()}%",
+                style = MaterialTheme.typography.bodyMedium)
+            Slider(value = voiceGain, onValueChange = { player.voiceGain.value = it },
+                valueRange = 0f..1f)
+            Text("Base ${(baseGain * 100).toInt()}%",
+                style = MaterialTheme.typography.bodyMedium)
+            Slider(value = baseGain, onValueChange = { player.baseGain.value = it },
+                valueRange = 0f..1f)
+
+            // Loop A-B per esercitarsi
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Filled.Repeat, contentDescription = null)
+                OutlinedButton(onClick = { player.setLoopA() }) {
+                    Text("A" + (loopA?.let { " ${fmtTime(it)}" } ?: ""))
+                }
+                OutlinedButton(onClick = { player.setLoopB() }) {
+                    Text("B" + (loopB?.let { " ${fmtTime(it)}" } ?: ""))
+                }
+                if (loopA != null || loopB != null) {
+                    OutlinedButton(onClick = { player.clearLoop() }) { Text("Via loop") }
+                }
+            }
+            Text("Loop A–B: segna inizio e fine del passaggio da provare.",
+                style = MaterialTheme.typography.bodySmall)
+
+            // Tonalità e tempo in tempo reale (Fase 2)
+            Text("Tonalità e tempo", style = MaterialTheme.typography.titleMedium)
+            Text("Applicati in ascolto a base e voce guida insieme. " +
+                "Latenza circa 60 ms: cambiando valore in riproduzione " +
+                "c'è una breve ripresa. La scelta è ricordata per questo brano.",
+                style = MaterialTheme.typography.bodySmall)
+            StepperRow("Tonalità (semitoni, −12…+12)",
+                (if (semitones > 0) "+" else "") + "$semitones st",
+                onMinus = { applyPitchTempo(semitones - 1, tempoPct) },
+                onPlus = { applyPitchTempo(semitones + 1, tempoPct) },
+                onReset = { applyPitchTempo(0, tempoPct) },
+                minusEnabled = semitones > -12, plusEnabled = semitones < 12)
+            StepperRow("Tempo (50%…150%, 100% = originale)",
+                "$tempoPct%" + if (tempoPct != 100)
+                    " (${if (tempoPct > 100) "+" else ""}${tempoPct - 100}%)" else "",
+                onMinus = { applyPitchTempo(semitones, tempoPct - 5) },
+                onPlus = { applyPitchTempo(semitones, tempoPct + 5) },
+                onReset = { applyPitchTempo(semitones, 100) },
+                minusEnabled = tempoPct > 50, plusEnabled = tempoPct < 150)
+            if (tempoPct != 100 && duration > 0) Text(
+                "Durata reale a questo tempo: " +
+                    fmtTime(duration * 100 / tempoPct) +
+                    " (posizione e loop restano in tempo originale).",
+                style = MaterialTheme.typography.bodySmall)
+            if (kotlin.math.abs(semitones) >= 7) Text(
+                "⚠ Oltre ±7 semitoni gli artefatti si sentono (grana, " +
+                    "formante spostato sulla voce guida).",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall)
+            playerError?.let {
+                Text(it, color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+
+            // Export WAV con metadati (v1.7.0): LIST INFO + chunk id3 con
+            // copertina, nome "Artista - Titolo (base).wav". Export solo
+            // WAV in questa app (niente FLAC/MP3): dichiarato qui e in Info.
+            Text("Esporta (WAV con metadati)", style = MaterialTheme.typography.titleMedium)
+            Text("I file esportati portano titolo, artista, album, anno, " +
+                "traccia e genere nei tag WAV (LIST INFO + id3) e la " +
+                "copertina nel chunk id3: la leggono ffprobe e molti " +
+                "player desktop, alcuni player Android la ignorano.",
+                style = MaterialTheme.typography.bodySmall)
+            fun exportTagged(src: File, suffix: String) {
+                scope.launch {
+                    val msg = withContext(Dispatchers.IO) {
+                        val tagged = prepareTaggedHandoffFile(
+                            ctx, src, result.meta, suffix, result.coverFile)
+                        saveToDownloads(ctx, tagged,
+                            exportFileName(result.meta, suffix))
+                    }
+                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+            fun shareTagged(src: File, suffix: String) {
+                scope.launch {
+                    val tagged = withContext(Dispatchers.IO) {
+                        prepareTaggedHandoffFile(
+                            ctx, src, result.meta, suffix, result.coverFile)
+                    }
+                    shareFile(ctx, tagged, exportFileName(result.meta, suffix)
+                        .removeSuffix(".wav"))
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { exportTagged(result.baseWav, "base") }) {
+                    Icon(Icons.Filled.Download, contentDescription = null)
+                    Spacer(Modifier.width(6.dp)); Text("Base")
+                }
+                OutlinedButton(onClick = { exportTagged(result.voceWav, "voce") }) {
+                    Icon(Icons.Filled.Download, contentDescription = null)
+                    Spacer(Modifier.width(6.dp)); Text("Voce")
+                }
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        val mix = withContext(Dispatchers.IO) {
+                            exportMixWav(result, baseGain, voiceGain)
+                        }
+                        exportTagged(mix, "mix karaoke")
+                    }
+                }) {
+                    Icon(Icons.Filled.Download, contentDescription = null)
+                    Spacer(Modifier.width(6.dp)); Text("Mix")
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { shareTagged(result.baseWav, "base") }) {
+                    Icon(Icons.Filled.Share, contentDescription = null)
+                    Spacer(Modifier.width(6.dp)); Text("Condividi base")
+                }
+                OutlinedButton(onClick = { shareTagged(result.voceWav, "voce") }) {
+                    Icon(Icons.Filled.Share, contentDescription = null)
+                    Spacer(Modifier.width(6.dp)); Text("Condividi voce")
+                }
+            }
+
+            // Interconnessione suite (v1.3): invio diretto ad AudioLibera
+            // (modifica) e TrascriviLibera (trascrizione della voce).
+            Text("Modifica in AudioLibera", style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (audioLiberaInstalled)
+                    "Apri voce, base o mix corrente direttamente nell'editor " +
+                        "audio della suite, senza passare dai file."
+                else
+                    "AudioLibera non è installata: la trovi in Aspetto → Le tue " +
+                        "app. Toccando un pulsante puoi comunque condividere il file.",
+                style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    launchSuiteHandoff(ctx, scope, result.baseWav,
+                        "${result.title} - base",
+                        PKG_AUDIOLIBERA, "AudioLibera",
+                        result.meta, "base", result.coverFile) { f, t ->
+                        missingAppDialog = Triple(f, t, "AudioLibera")
+                    }
+                }) {
+                    Icon(Icons.Filled.Edit, contentDescription = null)
+                    Spacer(Modifier.width(6.dp)); Text("Base")
+                }
+                OutlinedButton(onClick = {
+                    launchSuiteHandoff(ctx, scope, result.voceWav,
+                        "${result.title} - voce",
+                        PKG_AUDIOLIBERA, "AudioLibera",
+                        result.meta, "voce", result.coverFile) { f, t ->
+                        missingAppDialog = Triple(f, t, "AudioLibera")
+                    }
+                }) { Text("Voce") }
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        val mix = withContext(Dispatchers.IO) {
+                            exportMixWav(result, baseGain, voiceGain)
+                        }
+                        launchSuiteHandoff(ctx, scope, mix,
+                            "${result.title} - mix karaoke",
+                            PKG_AUDIOLIBERA, "AudioLibera",
+                            result.meta, "mix karaoke", result.coverFile) { f, t ->
+                            missingAppDialog = Triple(f, t, "AudioLibera")
+                        }
+                    }
+                }) { Text("Mix corrente") }
+            }
+            OutlinedButton(onClick = {
+                launchSuiteHandoff(ctx, scope, result.voceWav,
+                    "${result.title} - voce",
+                    PKG_TRASCRIVILIBERA, "TrascriviLibera",
+                    result.meta, "voce", result.coverFile) { f, t ->
+                    missingAppDialog = Triple(f, t, "TrascriviLibera")
+                }
+            }) {
+                Icon(Icons.Filled.Mic, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text(if (trascriviInstalled) "Trascrivi la voce in TrascriviLibera"
+                    else "Trascrivi la voce (TrascriviLibera non installata)")
+            }
+            Button(onClick = {
+                launchKaraokeHandoff(ctx, scope, result) { f, t ->
+                    missingAppDialog = Triple(f, t, "VideoLibera")
+                }
+            }) {
+                Icon(Icons.Filled.Movie, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Crea video karaoke in VideoLibera")
+            }
+            Text(
+                "Manda base e voce guida a VideoLibera: cerca il testo " +
+                    "sincronizzato e crea il video karaoke.",
+                style = MaterialTheme.typography.bodySmall)
+            Button(onClick = {
+                launchKaraokeHandoff(ctx, scope, result,
+                    PKG_KARAOKELIBERA, "KaraokeLibera") { f, t ->
+                    missingAppDialog = Triple(f, t, "KaraokeLibera")
+                }
+            }) {
+                Icon(Icons.Filled.Mic, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Canta in KaraokeLibera (live/TV)")
+            }
+            Text(
+                "Manda base e voce guida a KaraokeLibera: serata live con " +
+                    "coda cantanti, tonalità per cantante, microfono e TV.",
+                style = MaterialTheme.typography.bodySmall)
+
+            missingAppDialog?.let { (file, title, appName) ->
+                AlertDialog(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(32.dp),
+                    onDismissRequest = { missingAppDialog = null },
+                    title = { Text("$appName non installata") },
+                    text = {
+                        Text("Per aprire \"$title\" direttamente serve $appName, " +
+                            "che non risulta installata. La trovi in Aspetto → " +
+                            "Le tue app. Intanto puoi condividere il file con " +
+                            "un'altra app.")
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            missingAppDialog = null
+                            AppState.addLog("Suite: ripiego condivisione normale per \"$title\"")
+                            shareFile(ctx, file, title)
+                        }) { Text("Condividi normalmente") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { missingAppDialog = null }) {
+                            Text("Chiudi")
+                        }
+                    },
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Download modello una volta; motore remoto opzionale (v1.9.0) solo
+         su scelta+consenso dell'utente. Cleartext ammesso per il server
+         in rete locale (HTTP LAN): la UI avvisa e consiglia HTTPS/VPN. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Media session suite (v2.0.1): mixer in background con notifica
+         da lettore musicale; POST_NOTIFICATIONS qui sotto, richiesta
+         al primo Play. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Modalità Server Android (v2.0.0): Wi-Fi lock per restare
+         raggiungibile a schermo spento; parte solo su avvio esplicito. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!-- Condividi app (v2.0.2): salvataggio APK in Download su Android 8/9;
+         da Android 10 in poi si usa MediaStore senza permesso. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
+    <!-- Rilevamento delle altre app della suite ("Le tue app") -->
+    <queries>
+        <package android:name="com.example.guideddebloat" />
+        <package android:name="com.davide.allthewaytransfer" />
+        <package android:name="com.davide.trascrivilibera" />
+        <package android:name="com.davide.audiolibera" />
+        <package android:name="com.davide.videolibera" />
+        <package android:name="com.davide.karaokelibera" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="VoceLibera"
+        android:largeHeap="true"
+        android:usesCleartextTraffic="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Apri con VoceLibera da file manager / altre app -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".SeparationService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Modalità Server: foreground service, avvio solo da UI con
+             consenso; nessun avvio automatico al boot. -->
+        <service
+            android:name=".servermode.ServerService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Riproduzione mixer (v2.0.1): foreground service mediaPlayback,
+             stopWithTask=false così uscire dall'app/dalle recenti non
+             ferma la musica; fine brano/Stop/timeout pausa lo chiudono. -->
+        <service
+            android:name=".PlaybackService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="mediaPlayback" />
+    </application>
+</manifest>

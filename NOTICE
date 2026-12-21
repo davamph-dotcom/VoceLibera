@@ -1,0 +1,16 @@
+VoceLibera
+Copyright (C) Davide
+
+Componenti di terze parti:
+
+- Modelli MDX-Net "UVR-MDX-NET-Inst_Main" e "UVR-MDX-NET-Inst_HQ_3" di
+  Ultimate Vocal Remover (Anjok07, aufr33 e collaboratori), architettura
+  MDX-Net di KUIELab (Korea University). I modelli non sono inclusi nell'APK:
+  vengono scaricati dal repository pubblico dei modelli UVR
+  (github.com/TRvlvr/model_repo) e verificati con SHA-256.
+  Ultimate Vocal Remover è distribuito con licenza MIT.
+
+- ONNX Runtime (Microsoft), licenza MIT.
+- AndroidX / Jetpack Compose (Google), licenza Apache 2.0.
+- Kotlin (JetBrains), licenza Apache 2.0.
+- ZXing (generazione/lettura QR), licenza Apache 2.0.
