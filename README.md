@@ -83,7 +83,7 @@ seguono il contratto dei modelli MDX-Net (44,1 kHz stereo, hop 1024,
 
 ## Pubblicazione GitHub
 
-- Versione corrente: **2.2.1**
+- Versione corrente: **2.2.2**
 - Storico delle versioni: [CHANGELOG.md](CHANGELOG.md)
 - Licenza: [GPL-3.0](LICENSE). Chi riusa o modifica il codice deve mantenere il progetto open source secondo i termini della licenza.
 - La chiave di firma e le sue password non sono incluse: per compilare una release occorre configurare una propria firma in `keystore.properties` (file escluso da Git).

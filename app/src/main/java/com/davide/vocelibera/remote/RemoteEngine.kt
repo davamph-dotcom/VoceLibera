@@ -55,6 +55,46 @@ fun remoteHostLabel(url: String): String =
 
 fun isCleartextHttp(url: String): Boolean = url.startsWith("http://")
 
+/** Sicurezza del collegamento verso il server, per l'avviso sotto il campo URL. */
+enum class ServerUrlSafety { TAILSCALE, HTTPS, LAN, PUBLIC_HTTP }
+
+/**
+ * Classifica l'URL server: Tailscale (IPv4 100.64.0.0/10 o *.ts.net) e
+ * HTTPS sono cifrati; HTTP su LAN privata è accettabile solo a casa;
+ * HTTP verso IP/host pubblico espone token e file. Null se vuoto/non valido.
+ */
+fun classifyServerUrl(raw: String): ServerUrlSafety? {
+    var url = raw.trim()
+    if (url.isBlank()) return null
+    if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://$url"
+    val scheme = url.substringBefore("://").lowercase()
+    val authority = url.substringAfter("://").substringBefore('/').substringAfter('@')
+    val host = (if (authority.startsWith("[")) {
+        authority.substringBefore(']').removePrefix("[")
+    } else {
+        authority.substringBefore(':')
+    }).lowercase().trimEnd('.')
+    if (host.isBlank() || host.contains(' ')) return null
+    if (scheme == "https") return ServerUrlSafety.HTTPS
+    if (scheme != "http") return null
+    if (host == "ts.net" || host.endsWith(".ts.net")) return ServerUrlSafety.TAILSCALE
+    val octets = host.split('.').map { it.toIntOrNull() }
+    if (octets.size == 4 && octets.all { it != null && it in 0..255 }) {
+        val (a, b) = octets[0]!! to octets[1]!!
+        return when {
+            a == 100 && b in 64..127 -> ServerUrlSafety.TAILSCALE
+            a == 10 || a == 127 || (a == 192 && b == 168) ||
+                (a == 172 && b in 16..31) -> ServerUrlSafety.LAN
+            else -> ServerUrlSafety.PUBLIC_HTTP
+        }
+    }
+    if (host == "localhost" || host.endsWith(".local") || !host.contains('.')) {
+        return ServerUrlSafety.LAN
+    }
+    return ServerUrlSafety.PUBLIC_HTTP
+}
+
+
 data class RemoteCapabilities(
     val version: String,
     val providers: List<String>,

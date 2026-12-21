@@ -137,6 +137,8 @@ import com.davide.vocelibera.meta.metaFromJson
 import com.davide.vocelibera.meta.metaToJson
 import com.davide.vocelibera.remote.RemoteClient
 import com.davide.vocelibera.remote.RemotePrefs
+import com.davide.vocelibera.remote.ServerUrlSafety
+import com.davide.vocelibera.remote.classifyServerUrl
 import com.davide.vocelibera.remote.isCleartextHttp
 import com.davide.vocelibera.remote.normalizeRemoteUrl
 import com.davide.vocelibera.remote.remoteHostLabel
@@ -171,6 +173,31 @@ internal fun needsNotifPermission(ctx: Context): Boolean =
         ContextCompat.checkSelfPermission(ctx,
             Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
+
+
+/** Avviso sicurezza collegamento server, live sul campo URL (suite). */
+@Composable
+internal fun ConnectionSafetyText(url: String) {
+    val safety = classifyServerUrl(url) ?: return
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val green = if (dark) Color(0xFF81C784) else Color(0xFF1B7A43)
+    val amber = if (dark) Color(0xFFFFCC80) else Color(0xFF9A5B00)
+    val (text, color) = when (safety) {
+        ServerUrlSafety.TAILSCALE ->
+            "✓ Connessione protetta da Tailscale: il traffico è cifrato " +
+                "nel tunnel anche se l'URL è HTTP." to green
+        ServerUrlSafety.HTTPS -> "✓ Connessione HTTPS cifrata." to green
+        ServerUrlSafety.LAN ->
+            "⚠ HTTP in chiaro sulla rete di casa: va bene solo sulla tua " +
+                "LAN fidata. Fuori casa usa l'indirizzo Tailscale (100.x) " +
+                "o HTTPS; non aprire la porta sul router." to amber
+        ServerUrlSafety.PUBLIC_HTTP ->
+            "⛔ HTTP verso internet: token e file viaggerebbero in chiaro. " +
+                "Non usarlo: passa a Tailscale (100.x) o HTTPS." to
+                MaterialTheme.colorScheme.error
+    }
+    Text(text, style = MaterialTheme.typography.bodySmall, color = color)
+}
 
 // ---------- Stile frosted / liquid glass della suite ----------
 
@@ -1252,13 +1279,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                 "lavoro l'app scarica base e voce e chiede " +
                                 "al server di cancellare il job.",
                                 style = MaterialTheme.typography.bodySmall)
-                            if (normalized != null && isCleartextHttp(normalized)) {
-                                Text("⚠️ Connessione HTTP in chiaro: adatta " +
-                                    "solo alla rete locale di casa. Fuori " +
-                                    "casa usa HTTPS o VPN.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error)
-                            }
+                            ConnectionSafetyText(remoteUrl)
                         }
                     },
                     confirmButton = {
@@ -1692,14 +1713,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             modifier = Modifier.fillMaxWidth(),
                         )
                         val normalized = normalizeRemoteUrl(remoteUrl)
-                        if (normalized != null && isCleartextHttp(normalized)) {
-                            Text("⚠️ HTTP in chiaro: usalo solo in rete locale " +
-                                "fidata (casa tua). Fuori casa usa HTTPS o " +
-                                "una VPN (es. Tailscale): token e file in " +
-                                "HTTP sono leggibili sulla rete.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error)
-                        }
+                        ConnectionSafetyText(remoteUrl)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 enabled = !remoteTesting && normalized != null &&
