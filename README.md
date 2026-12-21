@@ -19,6 +19,12 @@ sul telefono, senza server, account o pubblicità.
 - Motore remoto opzionale (v1.9.0): separazione sul tuo server (PC o
   Cloud Run, pacchetto VoceLibera-Server) per dispositivi poco potenti,
   con consenso privacy a ogni invio. Locale resta il predefinito.
+- Failover principale + riserva (v2.3.0): server principale (notebook)
+  e server di riserva (telefono in modalità Server Android) con URL,
+  token e QR separati; controllo breve (5 s) prima di test e
+  separazione, passaggio automatico alla riserva se il principale non
+  risponde, ritorno automatico al principale appena torna, server
+  attivo e motore (DirectML/CPU/Android) sempre visibili.
 - Modalità Server Android (v2.0.0): un vecchio telefono potente lasciato
   a casa in carica separa per gli altri dispositivi (tablet debole come
   display), stesso protocollo del client remoto. Avvio solo esplicito
@@ -83,7 +89,7 @@ seguono il contratto dei modelli MDX-Net (44,1 kHz stereo, hop 1024,
 
 ## Pubblicazione GitHub
 
-- Versione corrente: **2.2.2**
+- Versione corrente: **2.3.0**
 - Storico delle versioni: [CHANGELOG.md](CHANGELOG.md)
 - Licenza: [GPL-3.0](LICENSE). Chi riusa o modifica il codice deve mantenere il progetto open source secondo i termini della licenza.
 - La chiave di firma e le sue password non sono incluse: per compilare una release occorre configurare una propria firma in `keystore.properties` (file escluso da Git).

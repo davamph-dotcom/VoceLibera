@@ -19,10 +19,12 @@ import com.davide.vocelibera.audio.decodeToRaw44100
 import com.davide.vocelibera.meta.MetaReader
 import com.davide.vocelibera.perf.PerformanceMonitor
 import com.davide.vocelibera.meta.metaToJson
+import com.davide.vocelibera.remote.RemoteActiveState
 import com.davide.vocelibera.remote.RemoteClient
 import com.davide.vocelibera.remote.RemotePrefs
-import com.davide.vocelibera.remote.normalizeRemoteUrl
-import com.davide.vocelibera.remote.remoteHostLabel
+import com.davide.vocelibera.remote.remoteEngineLabel
+import com.davide.vocelibera.remote.remoteSelectionNotice
+import com.davide.vocelibera.remote.selectRemoteServer
 import android.provider.OpenableColumns
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
@@ -188,16 +190,43 @@ class SeparationService : Service() {
             var client: RemoteClient? = null
             var jobId: String? = null
             try {
-                val baseUrl = normalizeRemoteUrl(RemotePrefs.url(this@SeparationService))
-                    ?: throw IllegalStateException(
-                        "URL del server non valido: impostalo nella scheda Motore.")
-                val token = RemotePrefs.token(this@SeparationService)
-                if (token.isBlank()) throw IllegalStateException(
-                    "Token del server mancante: impostalo nella scheda Motore.")
-                client = RemoteClient(baseUrl, token)
+                // Failover (v2.3.0): controllo breve principale ->
+                // riserva prima di inviare il file. Il principale si
+                // riprova a ogni separazione: se è tornato, si usa lui.
+                val configs = RemotePrefs.configs(this@SeparationService)
+                if (configs.none { it.configured }) {
+                    throw IllegalStateException(
+                        "Nessun server remoto configurato: imposta URL e " +
+                            "token del principale (o della riserva) in " +
+                            "Motore/Server.")
+                }
+                AppState.work.value = WorkState.Running(
+                    0.01f, "Controllo server principale…")
+                update("Controllo server principale…", 0.01f)
+                val selection = selectRemoteServer(configs) { config ->
+                    RemoteClient(config.normalizedUrl!!, config.token).probe()
+                }
+                val notice = remoteSelectionNotice(
+                    selection,
+                    RemotePrefs.lastActive(this@SeparationService)?.role,
+                    modelId = spec.id)
+                RemoteActiveState.publish(this@SeparationService, selection, notice)
+                AppState.addLog("Failover: $notice")
+                val chosen = selection.selected
+                    ?: throw IllegalStateException(notice)
+                val serverName = chosen.config.displayName()
+                val engineName = chosen.capabilities?.engineLabel ?: "CPU"
+                client = RemoteClient(
+                    chosen.config.normalizedUrl!!, chosen.config.token)
                 val t0 = System.currentTimeMillis()
-                AppState.addLog("Motore remoto: ${remoteHostLabel(baseUrl)}, " +
-                    "modello ${spec.label} (consenso dato in app)")
+                AppState.addLog("Motore remoto: $serverName · motore " +
+                    "$engineName, modello ${spec.label} " +
+                    "(consenso dato in app)")
+                if (selection.usedBackup) {
+                    AppState.work.value = WorkState.Running(
+                        0.01f, "Principale non raggiungibile: uso la riserva…")
+                    update("Principale non raggiungibile: uso la riserva…", 0.01f)
+                }
 
                 val stamp = System.currentTimeMillis()
                 val safeTitle = title.replace(Regex("[^A-Za-z0-9À-ÿ _-]"), "").trim()
@@ -205,7 +234,8 @@ class SeparationService : Service() {
                 val outDir = File(filesDir, "separations/${stamp}_$safeTitle")
                     .apply { mkdirs() }
                 File(outDir, "titolo.txt").writeText(safeTitle)
-                File(outDir, "modello.txt").writeText("${spec.label} (remoto)")
+                File(outDir, "modello.txt").writeText(
+                    "${spec.label} (remoto ${chosen.config.role.label.lowercase()})")
                 val metaWithCover = MetaReader.readFromUri(
                     this@SeparationService, uri, title)
                 val meta = metaWithCover.meta
@@ -231,17 +261,19 @@ class SeparationService : Service() {
                         }
                     }
                 }
-                progress(0.01f, "Invio al server…")
+                progress(0.01f, "Invio al server ${chosen.config.role.label.lowercase()}…")
                 jobId = client.uploadJob(
                     this@SeparationService, uri, fileName, displayTitle,
                     spec.id, sizeBytes,
                     onProgress = { p ->
                         progress(0.01f + p * 0.24f,
-                            "Invio al server… ${(p * 100).toInt()}%")
+                            "Invio a ${chosen.config.role.label} " +
+                                "(${chosen.config.host})… ${(p * 100).toInt()}%")
                     },
                     isCancelled = { AppState.cancelRequested },
                 )
-                AppState.addLog("Job remoto creato: ${jobId.take(8)}…")
+                AppState.addLog("Job remoto creato su ${chosen.config.role.label} " +
+                    "(${chosen.config.host}): ${jobId.take(8)}…")
                 var status = client.jobStatus(jobId)
                 while (status.state == "queued" || status.state == "running") {
                     if (AppState.cancelRequested) {
@@ -282,11 +314,13 @@ class SeparationService : Service() {
                     else frames * 1000 / TARGET_SR
                 val elapsed = System.currentTimeMillis() - t0
                 AppState.addLog("Separazione remota completata in " +
-                    "${elapsed / 1000}s · server ${status.backend}")
+                    "${elapsed / 1000}s · $serverName · motore " +
+                    remoteEngineLabel(status.backend.ifBlank { engineName }))
                 AppState.work.value = WorkState.Done(
                     SongResult(outDir, displayTitle, meta, coverFile,
                         baseWav, voceWav, durationMs,
-                        "${spec.label} (remoto)", elapsed))
+                        "${spec.label} (remoto " +
+                            "${chosen.config.role.label.lowercase()})", elapsed))
                 notifyDone(displayTitle)
             } catch (e: InterruptedException) {
                 jobId?.let { client?.cancelJob(it) }

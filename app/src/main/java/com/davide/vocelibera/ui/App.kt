@@ -135,13 +135,17 @@ import com.davide.vocelibera.meta.MusicMeta
 import com.davide.vocelibera.meta.exportFileName
 import com.davide.vocelibera.meta.metaFromJson
 import com.davide.vocelibera.meta.metaToJson
+import com.davide.vocelibera.remote.RemoteActiveState
+import com.davide.vocelibera.remote.RemoteActiveStatus
 import com.davide.vocelibera.remote.RemoteClient
 import com.davide.vocelibera.remote.RemotePrefs
+import com.davide.vocelibera.remote.RemoteServerConfig
+import com.davide.vocelibera.remote.RemoteServerRole
+import com.davide.vocelibera.remote.remoteSelectionNotice
+import com.davide.vocelibera.remote.selectRemoteServer
 import com.davide.vocelibera.remote.ServerUrlSafety
 import com.davide.vocelibera.remote.classifyServerUrl
 import com.davide.vocelibera.remote.isCleartextHttp
-import com.davide.vocelibera.remote.normalizeRemoteUrl
-import com.davide.vocelibera.remote.remoteHostLabel
 import com.davide.vocelibera.servermode.ServerModeState
 import com.davide.vocelibera.servermode.decodeQrBitmap
 import com.davide.vocelibera.servermode.parseQrPayload
@@ -197,6 +201,41 @@ internal fun ConnectionSafetyText(url: String) {
                 MaterialTheme.colorScheme.error
     }
     Text(text, style = MaterialTheme.typography.bodySmall, color = color)
+}
+
+/**
+ * Server remoto attivo (v2.3.0): sempre visibile in Separa e in
+ * Motore/Server, con motore DirectML/CPU/Android e avviso failover.
+ */
+@Composable
+internal fun RemoteActiveStatusText(
+    status: RemoteActiveStatus?, probing: Boolean,
+) {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val amber = if (dark) Color(0xFFFFCC80) else Color(0xFF9A5B00)
+    when {
+        probing -> Text("Controllo server principale, poi riserva…",
+            style = MaterialTheme.typography.bodySmall)
+        status == null -> Text(
+            "Server attivo: non ancora controllato. Premi Test " +
+                "connessione in Motore/Server.",
+            style = MaterialTheme.typography.bodySmall)
+        else -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(status.line(),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = when {
+                    !status.reachable -> MaterialTheme.colorScheme.error
+                    status.role == RemoteServerRole.BACKUP -> amber
+                    else -> MaterialTheme.colorScheme.onSurface
+                })
+            status.notice?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall,
+                    color = if (it.startsWith("⚠️")) amber
+                        else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
 }
 
 // ---------- Stile frosted / liquid glass della suite ----------
@@ -862,8 +901,17 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
     var remoteMode by remember { mutableStateOf(RemotePrefs.isRemote(ctx)) }
     var remoteUrl by remember { mutableStateOf(RemotePrefs.url(ctx)) }
     var remoteToken by remember { mutableStateOf(RemotePrefs.token(ctx)) }
+    // Riserva failover (v2.3.0): Sony al TV, URL/token propri.
+    var backupUrl by remember { mutableStateOf(RemotePrefs.backupUrl(ctx)) }
+    var backupToken by remember { mutableStateOf(RemotePrefs.backupToken(ctx)) }
     var remoteTest by remember { mutableStateOf<String?>(null) }
     var remoteTesting by remember { mutableStateOf(false) }
+    val remoteActive by RemoteActiveState.status.collectAsState()
+    LaunchedEffect(Unit) {
+        if (RemoteActiveState.status.value == null) {
+            RemoteActiveState.status.value = RemotePrefs.lastActive(ctx)
+        }
+    }
     var showRemoteConsent by remember { mutableStateOf(false) }
     // Player singleton dell'hub: sopravvive all'uscita dalla UI, la
     // riproduzione continua nel PlaybackService (v2.0.1). Niente
@@ -948,6 +996,8 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
 
     // QR di configurazione server (v2.0.0): scansione con la fotocamera
     // di sistema o import da immagine (screenshot/foto del QR).
+    // A quale server applicare il prossimo QR scansionato/importato.
+    var qrTarget by remember { mutableStateOf(RemoteServerRole.PRIMARY) }
     fun applyServerQr(text: String?) {
         val parsed = text?.let { parseQrPayload(it) }
         if (parsed == null) {
@@ -957,14 +1007,74 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
             AppState.addLog("QR server non riconosciuto")
             return
         }
-        remoteUrl = parsed.first
-        remoteToken = parsed.second
-        RemotePrefs.save(ctx, parsed.first, parsed.second)
+        when (qrTarget) {
+            RemoteServerRole.PRIMARY -> {
+                remoteUrl = parsed.first
+                remoteToken = parsed.second
+                RemotePrefs.save(ctx, parsed.first, parsed.second)
+            }
+            RemoteServerRole.BACKUP -> {
+                backupUrl = parsed.first
+                backupToken = parsed.second
+                RemotePrefs.saveBackup(ctx, parsed.first, parsed.second)
+            }
+        }
         remoteTest = null
-        AppState.addLog("Configurazione server da QR: ${parsed.first}")
+        AppState.addLog("Configurazione server ${qrTarget.label} da QR: " +
+            parsed.first)
         Toast.makeText(ctx,
-            "Server configurato da QR: premi Test connessione",
+            "Server ${qrTarget.label.lowercase()} configurato da QR: " +
+                "premi Test connessione",
             Toast.LENGTH_LONG).show()
+    }
+    fun remoteConfigs(): List<RemoteServerConfig> = listOf(
+        RemoteServerConfig(RemoteServerRole.PRIMARY, remoteUrl, remoteToken),
+        RemoteServerConfig(RemoteServerRole.BACKUP, backupUrl, backupToken),
+    )
+    /**
+     * Controllo failover (v2.3.0): prova breve del principale, poi
+     * della riserva; aggiorna server attivo, avviso e registro.
+     * Usato dal Test connessione e all'ingresso in Separa/Motore.
+     */
+    fun probeRemoteServers(fromTest: Boolean) {
+        if (remoteTesting) return
+        val configs = remoteConfigs()
+        if (configs.none { it.configured }) {
+            if (fromTest) {
+                remoteTest = "⚠️ Imposta URL e token di almeno un server."
+            }
+            return
+        }
+        if (fromTest) {
+            RemotePrefs.save(ctx, remoteUrl, remoteToken)
+            RemotePrefs.saveBackup(ctx, backupUrl, backupToken)
+            remoteTest = "Provo il principale, poi la riserva…"
+        }
+        remoteTesting = true
+        scope.launch {
+            val selection = withContext(Dispatchers.IO) {
+                selectRemoteServer(configs) { config ->
+                    RemoteClient(config.normalizedUrl!!, config.token).probe()
+                }
+            }
+            val notice = remoteSelectionNotice(
+                selection, RemotePrefs.lastActive(ctx)?.role,
+                modelId = selectedModel.id)
+            RemoteActiveState.publish(ctx, selection, notice)
+            remoteTesting = false
+            AppState.addLog("Failover: $notice")
+            if (fromTest) {
+                val cap = selection.selected?.capabilities
+                remoteTest = notice + (cap?.let { "\n" + it.summary() } ?: "")
+            }
+        }
+    }
+    // Entrando in Separa o Motore/Server in modalità Remoto, ricontrolla
+    // chi è attivo (così il ritorno al principale si vede subito).
+    LaunchedEffect(section, remoteMode) {
+        if (remoteMode && (section == "separa" || section == "motore")) {
+            probeRemoteServers(fromTest = false)
+        }
     }
     var qrPhotoFile by remember { mutableStateOf<File?>(null) }
     val qrCamera = rememberLauncherForActivityResult(
@@ -1122,13 +1232,15 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                     val modelReadySepara = remember(modelTick, selectedModel) {
                         Models.isDownloaded(ctx, selectedModel)
                     }
+                    val anyRemoteConfigured = remoteConfigs().any { it.configured }
                     Text(
                         when {
-                            remoteMode && normalizeRemoteUrl(remoteUrl) != null &&
-                                remoteToken.isNotBlank() ->
-                                "Remoto pronto: ${remoteHostLabel(normalizeRemoteUrl(remoteUrl)!!)}" +
-                                    " · modello ${selectedModel.label}. " +
-                                    "Consenso chiesto a ogni invio."
+                            remoteMode && anyRemoteConfigured ->
+                                "Remoto con failover: principale " +
+                                    "(notebook) prima, riserva (Sony al TV) " +
+                                    "se non risponde · modello " +
+                                    "${selectedModel.label}. Consenso " +
+                                    "chiesto a ogni invio."
                             remoteMode ->
                                 "Remoto da configurare: imposta URL e token " +
                                     "(o scansiona il QR) in Motore/Server."
@@ -1139,6 +1251,9 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                     "da scaricare in Motore/Server."
                         },
                         style = MaterialTheme.typography.bodySmall)
+                    if (remoteMode) {
+                        RemoteActiveStatusText(remoteActive, remoteTesting)
+                    }
                     OutlinedButton(onClick = { section = "motore" }) {
                         SingleLineLabel("Gestisci in Motore/Server")
                     }
@@ -1203,8 +1318,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             SingleLineLabel(if (info == null) "Scegli file audio" else "Cambia canzone")
                         }
                         val running = work is WorkState.Running
-                        val remoteReady = normalizeRemoteUrl(remoteUrl) != null &&
-                            remoteToken.isNotBlank()
+                        val remoteReady = remoteConfigs().any { it.configured }
                         Button(
                             enabled = info != null && songUri != null && !running &&
                                 if (remoteMode) remoteReady
@@ -1233,9 +1347,9 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             style = MaterialTheme.typography.bodySmall)
                     }
                     if (info != null && remoteMode &&
-                        (normalizeRemoteUrl(remoteUrl) == null ||
-                            remoteToken.isBlank())) {
-                        Text("Imposta URL e token del server in Motore/Server.",
+                        remoteConfigs().none { it.configured }) {
+                        Text("Imposta URL e token di almeno un server " +
+                            "(principale o riserva) in Motore/Server.",
                             style = MaterialTheme.typography.bodySmall)
                     }
                     when (val w = work) {
@@ -1261,7 +1375,11 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
 
             // Consenso privacy motore remoto: a ogni invio, mai silenzioso.
             if (showRemoteConsent && songUri != null && songInfo != null) {
-                val normalized = normalizeRemoteUrl(remoteUrl)
+                val consentConfigs = remoteConfigs().filter { it.configured }
+                val consentPrimary = consentConfigs.firstOrNull {
+                    it.role == RemoteServerRole.PRIMARY }
+                val consentBackup = consentConfigs.firstOrNull {
+                    it.role == RemoteServerRole.BACKUP }
                 AlertDialog(
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     shape = RoundedCornerShape(32.dp),
@@ -1270,22 +1388,51 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("La canzone \"${songInfo!!.title}\" lascerà " +
-                                "questo telefono e sarà inviata a " +
-                                "${normalized?.let { remoteHostLabel(it) } ?: remoteUrl} " +
-                                "per la separazione (modello ${selectedModel.label}).",
+                                "questo telefono per la separazione " +
+                                "(modello ${selectedModel.label}). " +
+                                when {
+                                    consentPrimary != null &&
+                                        consentBackup != null ->
+                                        "Prima provo il server principale " +
+                                            "(${consentPrimary.host}); se non " +
+                                            "risponde, la invio " +
+                                            "automaticamente alla riserva " +
+                                            "(${consentBackup.host})."
+                                    consentPrimary != null ->
+                                        "Sarà inviata al server principale " +
+                                            "(${consentPrimary.host})."
+                                    consentBackup != null ->
+                                        "Sarà inviata al server di riserva " +
+                                            "(${consentBackup.host}); il " +
+                                            "principale non è configurato."
+                                    else -> "Nessun server configurato."
+                                },
                                 style = MaterialTheme.typography.bodyMedium)
-                            Text("Chi gestisce quel server può vedere il file: " +
+                            RemoteActiveStatusText(remoteActive, remoteTesting)
+                            Text("Chi gestisce quei server può vedere il file: " +
                                 "usalo solo se è tuo o di fiducia. A fine " +
                                 "lavoro l'app scarica base e voce e chiede " +
                                 "al server di cancellare il job.",
                                 style = MaterialTheme.typography.bodySmall)
-                            ConnectionSafetyText(remoteUrl)
+                            if (consentPrimary != null) {
+                                Text("Principale:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold)
+                                ConnectionSafetyText(remoteUrl)
+                            }
+                            if (consentBackup != null) {
+                                Text("Riserva:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Bold)
+                                ConnectionSafetyText(backupUrl)
+                            }
                         }
                     },
                     confirmButton = {
                         Button(onClick = {
                             showRemoteConsent = false
                             RemotePrefs.save(ctx, remoteUrl, remoteToken)
+                            RemotePrefs.saveBackup(ctx, backupUrl, backupToken)
                             if (Build.VERSION.SDK_INT >= 33) {
                                 notifPermission.launch(
                                     Manifest.permission.POST_NOTIFICATIONS)
@@ -1690,92 +1837,132 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             "lascia mai il dispositivo.",
                             style = MaterialTheme.typography.bodySmall)
                     } else {
-                        Text("Per telefoni/tablet poco potenti: la canzone " +
-                            "viene inviata al TUO server VoceLibera (PC di " +
-                            "casa o Cloud Run), separata lì con lo stesso " +
-                            "modello scelto in Separa e base/voce tornano in " +
-                            "libreria. Ti chiederò conferma a ogni invio.",
+                        Text("Failover principale + riserva: la canzone " +
+                            "viene inviata prima al TUO server principale " +
+                            "(notebook); se non risponde entro pochi " +
+                            "secondi, passa automaticamente alla riserva " +
+                            "(Sony al TV in modalità Server Android). " +
+                            "A ogni test e separazione il principale " +
+                            "viene riprovato: appena torna, si usa di " +
+                            "nuovo lui. Ti chiederò conferma a ogni invio.",
                             style = MaterialTheme.typography.bodySmall)
+                        RemoteActiveStatusText(remoteActive, remoteTesting)
+                        Text("Server principale (notebook)",
+                            style = MaterialTheme.typography.titleSmall)
                         OutlinedTextField(
                             value = remoteUrl,
                             onValueChange = { remoteUrl = it },
-                            label = { Text("URL server (es. http://192.168.1.20:8765)") },
+                            label = { Text("URL principale (es. http://100.x.x.x:8765)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
                             value = remoteToken,
                             onValueChange = { remoteToken = it },
-                            label = { Text("Token del server") },
+                            label = { Text("Token del principale") },
                             singleLine = true,
                             visualTransformation =
                                 androidx.compose.ui.text.input.PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        val normalized = normalizeRemoteUrl(remoteUrl)
                         ConnectionSafetyText(remoteUrl)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                enabled = !remoteTesting && normalized != null &&
-                                    remoteToken.isNotBlank(),
-                                onClick = {
-                                    RemotePrefs.save(ctx, remoteUrl, remoteToken)
-                                    remoteTesting = true
-                                    remoteTest = "Provo la connessione…"
-                                    scope.launch {
-                                        val r = withContext(Dispatchers.IO) {
-                                            runCatching {
-                                                RemoteClient(normalized!!, remoteToken.trim())
-                                                    .testConnection()
-                                            }
-                                        }
-                                        remoteTesting = false
-                                        r.onSuccess { cap ->
-                                            remoteTest = "✅ " + cap.summary()
-                                            AppState.addLog("Test server remoto: " +
-                                                cap.summary())
-                                        }.onFailure {
-                                            remoteTest = "⚠️ ${it.message}"
-                                            AppState.addLog("Test server remoto " +
-                                                "fallito: ${it.message}")
-                                        }
-                                    }
-                                },
-                            ) {
-                                Text(if (remoteTesting) "Provo…" else "Test connessione",
-                                    maxLines = 1, softWrap = false)
-                            }
-                        }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             OutlinedButton(
-                                onClick = { launchQrCamera() },
+                                onClick = {
+                                    qrTarget = RemoteServerRole.PRIMARY
+                                    launchQrCamera()
+                                },
                                 contentPadding = PaddingValues(
                                     horizontal = 14.dp, vertical = 10.dp),
                             ) {
-                                Text("Scansiona QR server",
+                                Text("Scansiona QR principale",
                                     maxLines = 1, softWrap = false)
                             }
                             OutlinedButton(
-                                onClick = { qrImport.launch(arrayOf("image/*")) },
+                                onClick = {
+                                    qrTarget = RemoteServerRole.PRIMARY
+                                    qrImport.launch(arrayOf("image/*"))
+                                },
                                 contentPadding = PaddingValues(
                                     horizontal = 14.dp, vertical = 10.dp),
                             ) {
-                                Text("Importa QR da immagine",
+                                Text("Importa QR principale",
                                     maxLines = 1, softWrap = false)
                             }
                         }
-                        Text("Il QR lo mostra il telefono/PC server: " +
-                            "configura URL e token in un colpo solo.",
+                        Text("Server di riserva (Sony al TV)",
+                            style = MaterialTheme.typography.titleSmall)
+                        Text("Sul Sony apri VoceLibera → Motore/Server → " +
+                            "modalità Server, avviala e scansiona qui il " +
+                            "suo QR: URL e token della riserva sono " +
+                            "diversi da quelli del notebook. Puoi anche " +
+                            "lasciare la riserva vuota.",
                             style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(
+                            value = backupUrl,
+                            onValueChange = { backupUrl = it },
+                            label = { Text("URL riserva (Sony, es. http://100.x.x.x:8765)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = backupToken,
+                            onValueChange = { backupToken = it },
+                            label = { Text("Token della riserva") },
+                            singleLine = true,
+                            visualTransformation =
+                                androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        ConnectionSafetyText(backupUrl)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    qrTarget = RemoteServerRole.BACKUP
+                                    launchQrCamera()
+                                },
+                                contentPadding = PaddingValues(
+                                    horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                Text("Scansiona QR riserva",
+                                    maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    qrTarget = RemoteServerRole.BACKUP
+                                    qrImport.launch(arrayOf("image/*"))
+                                },
+                                contentPadding = PaddingValues(
+                                    horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                Text("Importa QR riserva",
+                                    maxLines = 1, softWrap = false)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                enabled = !remoteTesting &&
+                                    remoteConfigs().any { it.configured },
+                                onClick = { probeRemoteServers(fromTest = true) },
+                            ) {
+                                Text(if (remoteTesting) "Provo…"
+                                    else "Test connessione (failover)",
+                                    maxLines = 1, softWrap = false)
+                            }
+                        }
                         remoteTest?.let {
                             Text(it, style = MaterialTheme.typography.bodySmall)
                         }
-                        Text("Il pacchetto server (Windows/Linux/Docker/Cloud " +
-                            "Run) è nel file VoceLibera-Server.zip: avvialo sul " +
-                            "PC, copia qui URL e token che stampa.",
+                        Text("Il pacchetto server del notebook " +
+                            "(Windows/Linux/Docker/Cloud Run) è nel file " +
+                            "VoceLibera-Server.zip: avvialo sul PC, copia " +
+                            "qui URL e token che stampa.",
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -1918,12 +2105,14 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                     }
                     Text(
                         if (remoteMode)
-                            "Motore: Remoto (server tuo" +
-                                (normalizeRemoteUrl(remoteUrl)
-                                    ?.let { " · ${remoteHostLabel(it)}" } ?: "") +
-                                "). Consenso chiesto a ogni invio."
+                            "Motore: Remoto con failover (principale " +
+                                "notebook, riserva Sony al TV). Consenso " +
+                                "chiesto a ogni invio."
                         else "Motore: Locale, la canzone non lascia il telefono.",
                         style = MaterialTheme.typography.bodyMedium)
+                    if (remoteMode) {
+                        RemoteActiveStatusText(remoteActive, remoteTesting)
+                    }
                     Text(
                         "Questo telefono come server: " +
                             if (serverRunning) "acceso ($serverStatus)."

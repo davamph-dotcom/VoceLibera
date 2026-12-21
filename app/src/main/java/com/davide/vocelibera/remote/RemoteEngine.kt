@@ -2,6 +2,7 @@ package com.davide.vocelibera.remote
 
 import android.content.Context
 import android.net.Uri
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
@@ -36,6 +37,50 @@ object RemotePrefs {
         prefs(ctx).edit().putString("remote_url", url.trim())
             .putString("remote_token", token.trim()).apply()
     }
+
+    // Server di riserva (v2.3.0): URL/token propri, separati dal
+    // principale. Le chiavi remote_url/remote_token restano il
+    // principale: le configurazioni esistenti non si perdono.
+    fun backupUrl(ctx: Context): String =
+        prefs(ctx).getString("remote_backup_url", "") ?: ""
+    fun backupToken(ctx: Context): String =
+        prefs(ctx).getString("remote_backup_token", "") ?: ""
+    fun saveBackup(ctx: Context, url: String, token: String) {
+        prefs(ctx).edit().putString("remote_backup_url", url.trim())
+            .putString("remote_backup_token", token.trim()).apply()
+    }
+
+    fun primary(ctx: Context) =
+        RemoteServerConfig(RemoteServerRole.PRIMARY, url(ctx), token(ctx))
+    fun backup(ctx: Context) =
+        RemoteServerConfig(RemoteServerRole.BACKUP, backupUrl(ctx), backupToken(ctx))
+    /** Ordine di prova failover: sempre prima il principale. */
+    fun configs(ctx: Context): List<RemoteServerConfig> =
+        listOf(primary(ctx), backup(ctx))
+
+    /** Ultimo server risultato attivo: per mostrare lo stato e
+     *  accorgersi del ritorno al principale (v2.3.0). */
+    fun lastActive(ctx: Context): RemoteActiveStatus? {
+        val p = prefs(ctx)
+        val role = p.getString("remote_active_role", null) ?: return null
+        return RemoteActiveStatus(
+            role = runCatching { RemoteServerRole.valueOf(role) }
+                .getOrNull() ?: return null,
+            host = p.getString("remote_active_host", "") ?: "",
+            engineLabel = p.getString("remote_active_engine", "") ?: "",
+            notice = p.getString("remote_active_notice", null),
+            checkedAtMs = p.getLong("remote_active_at", 0L),
+        )
+    }
+    fun saveLastActive(ctx: Context, status: RemoteActiveStatus) {
+        prefs(ctx).edit()
+            .putString("remote_active_role", status.role.name)
+            .putString("remote_active_host", status.host)
+            .putString("remote_active_engine", status.engineLabel)
+            .putString("remote_active_notice", status.notice)
+            .putLong("remote_active_at", status.checkedAtMs)
+            .apply()
+    }
 }
 
 /** URL normalizzato senza slash finale; null se non valido. */
@@ -54,6 +99,186 @@ fun remoteHostLabel(url: String): String =
     runCatching { URL(url).host }.getOrDefault(url)
 
 fun isCleartextHttp(url: String): Boolean = url.startsWith("http://")
+
+/**
+ * Failover principale + riserva (v2.3.0): il principale (notebook) si
+ * prova sempre per primo con un controllo breve; se non risponde si
+ * passa automaticamente alla riserva (Sony in modalità Server
+ * Android, token/QR propri). A ogni test/separazione il principale
+ * viene riprovato: appena torna raggiungibile si ritorna a lui.
+ */
+enum class RemoteServerRole(val label: String, val deviceHint: String) {
+    PRIMARY("Principale", "notebook"),
+    BACKUP("Riserva", "Sony al TV"),
+}
+
+data class RemoteServerConfig(
+    val role: RemoteServerRole,
+    val url: String,
+    val token: String,
+) {
+    val normalizedUrl: String? get() = normalizeRemoteUrl(url)
+    val configured: Boolean
+        get() = normalizedUrl != null && token.isNotBlank()
+    val host: String get() = normalizedUrl?.let { remoteHostLabel(it) } ?: url
+    /** Es. "Principale (notebook) · 100.100.1.2". */
+    fun displayName(): String = "${role.label} (${role.deviceHint}) · $host"
+}
+
+/** Nome leggibile del motore dai provider ONNX / backend del job. */
+fun remoteEngineLabel(raw: String?): String {
+    val r = raw?.trim().orEmpty()
+    if (r.isBlank()) return "CPU"
+    return when {
+        r.startsWith("Android", ignoreCase = true) -> r
+        r.contains("Dml", ignoreCase = true) ||
+            r.contains("DirectML", ignoreCase = true) -> "DirectML"
+        r.contains("CUDA", ignoreCase = true) -> "CUDA"
+        r.contains("CoreML", ignoreCase = true) -> "CoreML"
+        r.contains("NNAPI", ignoreCase = true) -> "Android · NNAPI"
+        r.contains("XNNPACK", ignoreCase = true) -> "Android · XNNPACK"
+        r.contains("CPU", ignoreCase = true) -> "CPU"
+        else -> r.removeSuffix("ExecutionProvider")
+    }
+}
+
+data class RemoteProbeOutcome(
+    val config: RemoteServerConfig,
+    val capabilities: RemoteCapabilities?,
+    val error: String?,
+) {
+    val ok: Boolean get() = capabilities != null
+}
+
+data class RemoteSelection(
+    val selected: RemoteProbeOutcome?,
+    val attempts: List<RemoteProbeOutcome>,
+) {
+    val usedBackup: Boolean
+        get() = selected?.config?.role == RemoteServerRole.BACKUP
+    val primaryError: String?
+        get() = attempts.firstOrNull {
+            it.config.role == RemoteServerRole.PRIMARY }?.error
+}
+
+/**
+ * Sceglie il server da usare provando le configurazioni in ordine
+ * (principale, poi riserva) e fermandosi al primo che risponde.
+ * Le configurazioni vuote/incomplete vengono saltate senza probe.
+ * [probe] deve lanciare eccezione se il server non è utilizzabile.
+ */
+fun selectRemoteServer(
+    configs: List<RemoteServerConfig>,
+    probe: (RemoteServerConfig) -> RemoteCapabilities,
+): RemoteSelection {
+    val attempts = mutableListOf<RemoteProbeOutcome>()
+    for (config in configs) {
+        if (!config.configured) continue
+        val outcome = try {
+            RemoteProbeOutcome(config, probe(config), null)
+        } catch (e: Exception) {
+            RemoteProbeOutcome(config, null,
+                e.message?.takeIf { it.isNotBlank() }
+                    ?: e.javaClass.simpleName)
+        }
+        attempts += outcome
+        if (outcome.ok) return RemoteSelection(outcome, attempts)
+    }
+    return RemoteSelection(null, attempts)
+}
+
+/**
+ * Avviso chiaro per UI/log sull'esito del failover. [previousRole] è
+ * l'ultimo server attivo noto: serve a dire "torno al principale".
+ * [modelId] facoltativo: avvisa se il modello non è scaricato sul
+ * server scelto (sulla riserva Android va scaricato lì).
+ */
+fun remoteSelectionNotice(
+    selection: RemoteSelection,
+    previousRole: RemoteServerRole?,
+    modelId: String? = null,
+): String {
+    val sel = selection.selected
+    if (sel == null) {
+        if (selection.attempts.isEmpty()) {
+            return "⚠️ Nessun server remoto configurato: imposta URL e " +
+                "token del principale (o della riserva) in Motore/Server."
+        }
+        val detail = selection.attempts.joinToString(" · ") {
+            "${it.config.role.label} (${it.config.host}): ${it.error}"
+        }
+        return "⚠️ Nessun server raggiungibile. $detail"
+    }
+    val engine = sel.capabilities?.engineLabel ?: "CPU"
+    val base = when {
+        sel.config.role == RemoteServerRole.BACKUP &&
+            selection.primaryError != null ->
+            "⚠️ Server principale non raggiungibile " +
+                "(${selection.primaryError}). Passo alla riserva: " +
+                "${sel.config.displayName()} · motore $engine."
+        sel.config.role == RemoteServerRole.BACKUP ->
+            "Server attivo: ${sel.config.displayName()} · motore " +
+                "$engine (principale non configurato)."
+        previousRole == RemoteServerRole.BACKUP ->
+            "✅ Server principale di nuovo raggiungibile: torno al " +
+                "principale · ${sel.config.host} · motore $engine."
+        else ->
+            "Server attivo: ${sel.config.displayName()} · motore $engine."
+    }
+    val modelMissing = modelId != null &&
+        sel.capabilities?.modelsDownloaded?.get(modelId) == false
+    return if (modelMissing) {
+        base + " Attenzione: il modello scelto non risulta scaricato " +
+            "su questo server" +
+            if (sel.config.role == RemoteServerRole.BACKUP)
+                ": scaricalo sul Sony in Motore/Server prima di separare."
+            else ": verrà scaricato dal server al primo job."
+    } else base
+}
+
+/** Stato "server attivo" mostrato sempre in Separa e Motore/Server. */
+data class RemoteActiveStatus(
+    val role: RemoteServerRole,
+    val host: String,
+    val engineLabel: String,
+    val notice: String?,
+    val checkedAtMs: Long,
+    val reachable: Boolean = true,
+) {
+    fun line(): String = if (!reachable) {
+        "Nessun server raggiungibile al controllo"
+    } else {
+        "Server attivo: ${role.label} (${role.deviceHint}) · $host" +
+            if (engineLabel.isNotBlank()) " · motore $engineLabel" else ""
+    }
+}
+
+object RemoteActiveState {
+    val status = MutableStateFlow<RemoteActiveStatus?>(null)
+
+    /** Registra l'esito di una selezione e lo rende visibile in UI. */
+    fun publish(
+        ctx: Context, selection: RemoteSelection, notice: String,
+    ): RemoteActiveStatus? {
+        val sel = selection.selected ?: run {
+            // Nessun server raggiungibile: l'avviso resta visibile,
+            // ma non fingiamo un server attivo.
+            status.value = RemoteActiveStatus(
+                role = RemoteServerRole.PRIMARY, host = "",
+                engineLabel = "", notice = notice,
+                checkedAtMs = System.currentTimeMillis(),
+                reachable = false)
+            return null
+        }
+        val st = RemoteActiveStatus(
+            role = sel.config.role, host = sel.config.host,
+            engineLabel = sel.capabilities?.engineLabel ?: "",
+            notice = notice, checkedAtMs = System.currentTimeMillis())
+        status.value = st
+        RemotePrefs.saveLastActive(ctx, st)
+        return st
+    }
+}
 
 /** Sicurezza del collegamento verso il server, per l'avviso sotto il campo URL. */
 enum class ServerUrlSafety { TAILSCALE, HTTPS, LAN, PUBLIC_HTTP }
@@ -104,9 +329,11 @@ data class RemoteCapabilities(
     val running: Int,
     val maxUploadMb: Int,
 ) {
+    /** Motore leggibile: DirectML/CPU sul notebook, Android sul Sony. */
+    val engineLabel: String get() = remoteEngineLabel(providers.firstOrNull())
+
     fun summary(): String {
-        val prov = providers.firstOrNull()?.removeSuffix("ExecutionProvider")
-            ?: "CPU"
+        val prov = engineLabel
         val models = modelsDownloaded.entries.joinToString(", ") {
             "${it.key}${if (it.value) " pronto" else " da scaricare"}"
         }
@@ -118,11 +345,14 @@ data class RemoteCapabilities(
 
 class RemoteClient(private val baseUrl: String, private val token: String) {
 
-    private fun conn(path: String, method: String = "GET"): HttpURLConnection {
+    private fun conn(
+        path: String, method: String = "GET",
+        connectTimeoutMs: Int = 15_000, readTimeoutMs: Int = 60_000,
+    ): HttpURLConnection {
         val c = URL(baseUrl + path).openConnection() as HttpURLConnection
         c.requestMethod = method
-        c.connectTimeout = 15_000
-        c.readTimeout = 60_000
+        c.connectTimeout = connectTimeoutMs
+        c.readTimeout = readTimeoutMs
         c.setRequestProperty("Authorization", "Bearer $token")
         c.setRequestProperty("User-Agent", "VoceLibera/2.0 Android")
         return c
@@ -141,10 +371,17 @@ class RemoteClient(private val baseUrl: String, private val token: String) {
         return json ?: throw IllegalStateException("Risposta del server non valida.")
     }
 
-    /** Test connessione: health (senza token) + capabilities (col token). */
-    fun testConnection(): RemoteCapabilities {
+    /**
+     * Test connessione: health (senza token) + capabilities (col token).
+     * Con timeout brevi è il controllo failover prima di test e
+     * separazione: un server spento non deve bloccare a lungo.
+     */
+    fun testConnection(
+        connectTimeoutMs: Int = 15_000, readTimeoutMs: Int = 60_000,
+    ): RemoteCapabilities {
         val health = try {
-            readJson(conn("/health"))
+            readJson(conn("/health", connectTimeoutMs = connectTimeoutMs,
+                readTimeoutMs = readTimeoutMs))
         } catch (e: Exception) {
             throw IllegalStateException(
                 "Server non raggiungibile a $baseUrl. Controlla URL, che il " +
@@ -154,7 +391,9 @@ class RemoteClient(private val baseUrl: String, private val token: String) {
         if (!health.optBoolean("ok")) {
             throw IllegalStateException("A quell'indirizzo non risponde un VoceLibera Server.")
         }
-        val cap = readJson(conn("/capabilities"))
+        val cap = readJson(conn("/capabilities",
+            connectTimeoutMs = connectTimeoutMs,
+            readTimeoutMs = readTimeoutMs))
         if (!cap.optBoolean("onnxruntime")) {
             throw IllegalStateException(
                 "Server raggiunto ma manca onnxruntime: sul PC esegui " +
@@ -286,5 +525,14 @@ class RemoteClient(private val baseUrl: String, private val token: String) {
         if (!part.renameTo(dest)) {
             part.copyTo(dest, overwrite = true); part.delete()
         }
+    }
+
+    /** Controllo breve failover: health + capabilities, timeout corto. */
+    fun probe(): RemoteCapabilities = testConnection(
+        connectTimeoutMs = PROBE_TIMEOUT_MS, readTimeoutMs = PROBE_TIMEOUT_MS)
+
+    companion object {
+        /** Timeout del controllo principale/riserva (v2.3.0). */
+        const val PROBE_TIMEOUT_MS = 5_000
     }
 }

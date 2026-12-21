@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.3.0] - 2026-12-21
+
+- Failover principale + riserva nel Motore remoto: due configurazioni
+  separate in Motore/Server, server principale (notebook) e server di
+  riserva (telefono in modalità Server Android), ognuna con URL, token
+  e pulsanti QR propri. La configurazione esistente resta il principale.
+- Controllo breve health + capabilities (timeout 5 s) prima di test e
+  separazione: il principale si prova sempre per primo e, se non
+  risponde, si passa automaticamente alla riserva con avviso chiaro in
+  interfaccia e registro. A ogni nuovo controllo il principale viene
+  riprovato: appena torna raggiungibile si ritorna a lui.
+- Server attivo sempre visibile in Home (Stato), Separa e Motore/Server,
+  con ruolo (Principale/Riserva), indirizzo e motore reale
+  (DirectML/CPU/Android). Il consenso privacy a ogni invio dichiara
+  entrambi i server; avviso se il modello scelto non è scaricato sulla
+  riserva. Unit test di failover aggiunti.
+
+
 ## [2.2.2] - 2026-12-21
 
 - Avviso collegamento intelligente sotto il campo URL server remoto:
