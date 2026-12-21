@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.BatteryManager
 import com.davide.vocelibera.AppState
 import com.davide.vocelibera.EnginePrefs
-import com.davide.vocelibera.WorkState
 import com.davide.vocelibera.audio.MdxEngine
 import com.davide.vocelibera.audio.Models
 import com.davide.vocelibera.audio.TARGET_SR
@@ -245,7 +244,10 @@ fun androidCapabilities(ctx: Context): ServerCapabilities {
  */
 fun androidJobExecutor(ctx: Context): JobExecutor = JobExecutor { job, onProgress, isCancelled ->
     val appCtx = ctx.applicationContext
-    if (AppState.work.value is WorkState.Running) {
+    // Solo il motore locale blocca: AppState.work è Running anche quando
+    // questo stesso telefono è il client remoto, e in quel caso il job
+    // deve partire (test client+server sullo stesso dispositivo).
+    if (AppState.localSeparationRunning.value || AppState.benchRunning.value) {
         throw IllegalStateException(
             "Il telefono server è occupato in una separazione locale: riprova dopo.")
     }

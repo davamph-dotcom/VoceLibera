@@ -32,6 +32,13 @@ object AppState {
     val log = MutableStateFlow<List<String>>(emptyList())
     /** Benchmark motore in corso (per back/animazione suite). */
     val benchRunning = MutableStateFlow(false)
+    /**
+     * Separazione LOCALE in corso su questo telefono. Distinta da [work],
+     * che diventa Running anche per un job remoto: la modalità server deve
+     * rifiutare solo se il motore locale è davvero occupato, altrimenti un
+     * test client+server sullo stesso telefono si autoblocca (v2.2.1).
+     */
+    val localSeparationRunning = MutableStateFlow(false)
     @Volatile var cancelRequested = false
 
     fun addLog(line: String) {

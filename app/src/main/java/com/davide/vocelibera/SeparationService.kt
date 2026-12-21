@@ -69,6 +69,7 @@ class SeparationService : Service() {
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VoceLibera:separazione")
             .apply { setReferenceCounted(false); acquire(60 * 60 * 1000L) }
 
+        AppState.localSeparationRunning.value = true
         job = CoroutineScope(Dispatchers.Default).launch {
             val spec = Models.byId(modelId)
             PerformanceMonitor.start(
@@ -160,6 +161,7 @@ class SeparationService : Service() {
                 AppState.work.value = WorkState.Error(
                     e.message ?: "Errore sconosciuto durante la separazione.")
             } finally {
+                AppState.localSeparationRunning.value = false
                 PerformanceMonitor.stop()
                 runCatching { wakeLock?.release() }
                 wakeLock = null
