@@ -289,6 +289,16 @@ private fun InfoCard() {
                 "• La base è prevista dalla rete neurale, la voce è ciò che resta del " +
                 "mix: cori e riverberi forti possono lasciare residui, file di buona " +
                 "qualità danno basi più pulite.\n" +
+                "• Mantieni i cori (v2.4.0, sperimentale, spento di default): " +
+                "seconda passata facoltativa col modello karaoke " +
+                "UVR_MDXNET_KARA_2 di Ultimate Vocal Remover (~53 MB, scaricato " +
+                "separatamente dal repository pubblico dei modelli UVR con " +
+                "verifica SHA-256, mai nell'APK) che divide voce principale e " +
+                "cori/seconde voci per il mixer a tre tracce e il preset " +
+                "Base + cori. Non separa cantante 1 da cantante 2: artefatti " +
+                "possibili soprattutto nei duetti. In Remoto serve il server " +
+                "di casa aggiornato; se non supporta i cori viene dichiarato " +
+                "prima dell'invio.\n" +
                 "• La separazione può richiedere alcuni minuti e scaldare il telefono: " +
                 "è normale. Il benchmark Boost misura i motori (CPU, XNNPACK, NNAPI) " +
                 "e salva il più veloce per modello; senza benchmark il default è CPU " +
@@ -326,7 +336,10 @@ private fun InfoCard() {
                 "scaricare il modello (~53 MB); poi funziona offline. Il modello " +
                 "non viaggia con l'APK.\n" +
                 "• Licenze: ONNX Runtime MIT; modelli MDX-Net di Ultimate Vocal " +
-                "Remover (Anjok07) scaricati dai repository ufficiali. Gli sfondi " +
+                "Remover (Anjok07 e collaboratori, architettura MDX-Net di " +
+                "KUIELab) scaricati dal repository pubblico dei modelli UVR " +
+                "e verificati SHA-256; Ultimate Vocal Remover è distribuito " +
+                "con licenza MIT, i modelli non viaggiano con l'APK. Gli sfondi " +
                 "Tech e Stile PS2 nerd sono disegni originali, nessun asset Sony.",
             style = MaterialTheme.typography.bodyMedium,
         )

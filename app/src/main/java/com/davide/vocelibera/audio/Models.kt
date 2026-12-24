@@ -26,6 +26,8 @@ data class ModelSpec(
     val nFft: Int,
     val dimF: Int,
     val compensate: Float,
+    val dimT: Int = 256,
+    val margin: Int = 22050,
 ) {
     val sizeMb: String get() = "%.0f MB".format(sizeBytes / 1_000_000.0)
 }
@@ -42,7 +44,7 @@ object Models {
         url = BASE + "UVR-MDX-NET-Inst_Main.onnx",
         sizeBytes = 52_786_726L,
         sha256 = "8ab401dfe4a548b87deb64f975294bd56ff946aa32903f53b4b24bb13b2cce1e",
-        nFft = 5120, dimF = 2048, compensate = 1.025f,
+        nFft = 5120, dimF = 2048, compensate = 1.025f, margin = 22050,
     )
     val HQ = ModelSpec(
         id = "hq",
@@ -52,9 +54,29 @@ object Models {
         url = BASE + "UVR-MDX-NET-Inst_HQ_3.onnx",
         sizeBytes = 66_759_214L,
         sha256 = "317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc",
-        nFft = 6144, dimF = 3072, compensate = 1.022f,
+        nFft = 6144, dimF = 3072, compensate = 1.022f, margin = 44100,
     )
-    val ALL = listOf(RAPIDO, HQ)
+    /**
+     * Seconda passata facoltativa "Mantieni i cori" (v2.4.0): il modello
+     * karaoke UVR prevede tutto tranne la voce principale, cioè
+     * cori/seconde voci; voce principale = voci - cori * 1.065.
+     * Non separa cantante 1 da cantante 2 e può dare artefatti nei duetti.
+     * Scaricato separatamente come gli altri modelli, mai in APK/repo.
+     */
+    val CORI = ModelSpec(
+        id = "cori",
+        label = "Cori (karaoke)",
+        description = "Seconda passata facoltativa: divide voce principale e cori/seconde voci. Sperimentale, artefatti possibili soprattutto nei duetti.",
+        fileName = "UVR_MDXNET_KARA_2.onnx",
+        url = BASE + "UVR_MDXNET_KARA_2.onnx",
+        sizeBytes = 52_786_726L,
+        sha256 = "bf32e15105a09c0f7dddd2b67346146334d6f3ecb399ed7638eba2ab07cbf5f4",
+        nFft = 5120, dimF = 2048, compensate = 1.065f, dimT = 256,
+        margin = 44100,
+    )
+    /** Modelli della prima passata base/voce, selezionabili in Separa. */
+    val BASE_MODELS = listOf(RAPIDO, HQ)
+    val ALL = BASE_MODELS + CORI
     fun byId(id: String) = ALL.firstOrNull { it.id == id } ?: RAPIDO
 
     fun dir(ctx: Context): File = File(ctx.filesDir, "models").apply { mkdirs() }

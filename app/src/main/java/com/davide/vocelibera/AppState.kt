@@ -14,11 +14,18 @@ data class SongResult(
     /** Copertina salvata nella cartella separazione (cover.jpg/png). */
     val coverFile: File? = null,
     val baseWav: File,
+    /** Voce completa (principale + cori): compatibilità progetti vecchi. */
     val voceWav: File,
+    /** Solo con "Mantieni i cori": voce principale e cori/seconde voci. */
+    val leadWav: File? = null,
+    val coriWav: File? = null,
     val durationMs: Long,
     val modelLabel: String,
     val elapsedMs: Long,
-)
+) {
+    val hasChoirs: Boolean
+        get() = leadWav?.exists() == true && coriWav?.exists() == true
+}
 
 sealed interface WorkState {
     data object Idle : WorkState

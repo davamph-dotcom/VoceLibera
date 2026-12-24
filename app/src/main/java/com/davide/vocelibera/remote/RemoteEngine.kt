@@ -328,6 +328,8 @@ data class RemoteCapabilities(
     val queued: Int,
     val running: Int,
     val maxUploadMb: Int,
+    /** Server aggiornato con seconda passata cori (v2.4.0). */
+    val keepChoirs: Boolean = false,
 ) {
     /** Motore leggibile: DirectML/CPU sul notebook, Android sul Sony. */
     val engineLabel: String get() = remoteEngineLabel(providers.firstOrNull())
@@ -339,7 +341,8 @@ data class RemoteCapabilities(
         }
         return "Server v$version · motore $prov · " +
             (if (ffmpeg) "tutti i formati" else "solo WAV (manca ffmpeg)") +
-            " · modelli: $models · coda: $running in corso, $queued in attesa"
+            " · modelli: $models · coda: $running in corso, $queued in attesa" +
+            if (keepChoirs) " · Mantieni i cori: sì" else " · Mantieni i cori: no (server da aggiornare)"
     }
 }
 
@@ -419,6 +422,7 @@ class RemoteClient(private val baseUrl: String, private val token: String) {
             queued = queue?.optInt("queued") ?: 0,
             running = queue?.optInt("running") ?: 0,
             maxUploadMb = cap.optInt("maxUploadMb", 500),
+            keepChoirs = cap.optBoolean("keepChoirs", false),
         )
     }
 
@@ -430,9 +434,11 @@ class RemoteClient(private val baseUrl: String, private val token: String) {
         ctx: Context, uri: Uri, fileName: String, title: String,
         modelId: String, sizeBytes: Long,
         onProgress: (Float) -> Unit, isCancelled: () -> Boolean,
+        keepChoirs: Boolean = false,
     ): String {
         val q = "?model=${URLEncoder.encode(modelId, "UTF-8")}" +
-            "&title=${URLEncoder.encode(title, "UTF-8")}"
+            "&title=${URLEncoder.encode(title, "UTF-8")}" +
+            if (keepChoirs) "&keepChoirs=1" else ""
         val c = conn("/jobs$q", "POST")
         c.doOutput = true
         c.readTimeout = 120_000

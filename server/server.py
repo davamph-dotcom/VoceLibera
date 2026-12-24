@@ -37,7 +37,7 @@ import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 TARGET_SR = 44100
 HOP = 1024
 DIM_T = 256
@@ -61,6 +61,17 @@ MODELS = {
         "size": 66_759_214,
         "sha256": "317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc",
         "n_fft": 6144, "dim_f": 3072, "compensate": 1.022, "margin": 44100,
+    },
+    # Seconda passata facoltativa "Mantieni i cori" (v2.4.0 app):
+    # output diretto = cori/seconde voci, principale = voci - cori*1.065.
+    "cori": {
+        "label": "Cori (karaoke)",
+        "file": "UVR_MDXNET_KARA_2.onnx",
+        "url": "https://github.com/TRvlvr/model_repo/releases/download/"
+               "all_public_uvr_models/UVR_MDXNET_KARA_2.onnx",
+        "size": 52_786_726,
+        "sha256": "bf32e15105a09c0f7dddd2b67346146334d6f3ecb399ed7638eba2ab07cbf5f4",
+        "n_fft": 5120, "dim_f": 2048, "compensate": 1.065, "margin": 44100,
     },
 }
 
@@ -209,7 +220,7 @@ def write_wav_pcm16(path, stereo):
 
 
 # ------------------------------------------------------------- pipeline MDX
-def separate(mix, spec, model_file, on_progress, is_cancelled):
+def separate_direct(mix, spec, model_file, on_progress, is_cancelled):
     """Stessa pipeline dell'app: blocchi CHUNK, margine di contesto,
     STFT Hann periodica, bin 0..2 azzerati, iSTFT overlap-add."""
     n_fft, dim_f, margin = spec["n_fft"], spec["dim_f"], spec["margin"]
@@ -273,18 +284,55 @@ def separate(mix, spec, model_file, on_progress, is_cancelled):
         label = (f"Blocco {done} di {total_chunks} · trascorsi {int(elapsed)}s"
                  + (f" · restano circa {int(eta)}s" if eta > 1 else ""))
         on_progress(done / total_chunks, label)
-    base = base[:, :frames]
+    return base[:, :frames], backend
+
+
+def separate(mix, spec, model_file, on_progress, is_cancelled):
+    base, backend = separate_direct(
+        mix, spec, model_file, on_progress, is_cancelled)
     voce = mix - base * spec["compensate"]
-    peak = max(float(np.abs(base).max(initial=0)), float(np.abs(voce).max(initial=0)))
+    peak = max(float(np.abs(base).max(initial=0)),
+               float(np.abs(voce).max(initial=0)))
     scale = 0.891 / peak if peak > 0.891 else 1.0  # -1 dBFS, come l'app
     return base * scale, voce * scale, backend
 
 
+def separate_keep_choirs(mix, spec, model_file, choir_file,
+                         on_progress, is_cancelled):
+    """Base/voci complete + seconda passata KARA_2 sulle voci.
+
+    Guadagno comune a stem e mix preset (base+cori, base+principale,
+    tutto): rapporti invariati, cori mai alzati in silenzio.
+    Ritorna (base, voce, principale, cori, backend, guadagno_db).
+    """
+    base, backend = separate_direct(
+        mix, spec, model_file,
+        lambda p, l: on_progress(p * 0.52, "Passata 1/2 base e voci · " + l),
+        is_cancelled)
+    voce = mix - base * spec["compensate"]
+    cori, choir_backend = separate_direct(
+        voce, MODELS["cori"], choir_file,
+        lambda p, l: on_progress(
+            0.52 + p * 0.43, "Passata 2/2 cori (sperimentale) · " + l),
+        is_cancelled)
+    lead = voce - cori * MODELS["cori"]["compensate"]
+    peak = max(
+        float(np.abs(x).max(initial=0))
+        for x in (base, voce, lead, cori, base + cori, base + lead,
+                  base + lead + cori))
+    scale = 0.891 / peak if peak > 0.891 else 1.0
+    gain_db = 20 * np.log10(scale) if scale > 0 else 0.0
+    on_progress(0.97, "Scrivo base, voce principale e cori…")
+    return (base * scale, voce * scale, lead * scale, cori * scale,
+            f"{backend} + cori {choir_backend}", float(gain_db))
+
+
 # -------------------------------------------------------------------- jobs
 class Job:
-    def __init__(self, job_id, model_id, title, filename):
+    def __init__(self, job_id, model_id, title, filename, keep_choirs=False):
         self.id = job_id
         self.model_id = model_id
+        self.keep_choirs = keep_choirs
         self.title = title
         self.filename = filename
         self.dir = DATA_DIR / "jobs" / job_id
@@ -301,7 +349,8 @@ class Job:
         return {"id": self.id, "state": self.state,
                 "progress": round(self.progress, 4), "label": self.label,
                 "error": self.error, "model": self.model_id,
-                "backend": self.backend, "durationMs": self.duration_ms}
+                "backend": self.backend, "durationMs": self.duration_ms,
+                "keepChoirs": self.keep_choirs}
 
 
 JOBS = {}
@@ -344,10 +393,23 @@ def worker():
             job.duration_ms = int(mix.shape[1] * 1000 / TARGET_SR)
             log(f"Job {job.id[:8]}: {job.duration_ms // 1000}s, "
                 f"modello {spec['label']}")
-            base, voce, backend = separate(
-                mix, spec, model_file,
-                lambda p, l: prog(0.1 + p * 0.88, l),
-                job.cancel.is_set)
+            if job.keep_choirs:
+                choir_file = ensure_model(
+                    "cori", lambda p, l: prog(0.05 + p * 0.05, l))
+                base, voce, lead, cori, backend, gain_db = \
+                    separate_keep_choirs(
+                        mix, spec, model_file, choir_file,
+                        lambda p, l: prog(0.1 + p * 0.88, l),
+                        job.cancel.is_set)
+                log(f"Job {job.id[:8]} cori: guadagno comune "
+                    f"{gain_db:.2f} dB (rapporti invariati)")
+                write_wav_pcm16(job.dir / "voce_principale.wav", lead)
+                write_wav_pcm16(job.dir / "cori.wav", cori)
+            else:
+                base, voce, backend = separate(
+                    mix, spec, model_file,
+                    lambda p, l: prog(0.1 + p * 0.88, l),
+                    job.cancel.is_set)
             job.backend = backend
             write_wav_pcm16(job.dir / "base.wav", base)
             write_wav_pcm16(job.dir / "voce.wav", voce)
@@ -426,6 +488,7 @@ class Handler(BaseHTTPRequestHandler):
                            for mid, m in MODELS.items()},
                 "queue": {"queued": queued, "running": running},
                 "maxUploadMb": MAX_UPLOAD // 1_000_000,
+                "keepChoirs": True,
             })
         m = re.fullmatch(r"/jobs/([0-9a-f-]+)", path)
         if m:
@@ -435,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
             if not job:
                 return self.send_error_json(404, "Job non trovato (scaduto o già scaricato).")
             return self.send_json(200, job.public())
-        m = re.fullmatch(r"/jobs/([0-9a-f-]+)/result/(base|voce)\.wav", path)
+        m = re.fullmatch(r"/jobs/([0-9a-f-]+)/result/(base|voce|voce_principale|cori)\.wav", path)
         if m:
             if not self.require_auth():
                 return
@@ -467,8 +530,9 @@ class Handler(BaseHTTPRequestHandler):
                     503, "Sul server manca onnxruntime: installa le dipendenze "
                          "(pip install -r requirements.txt). Dettaglio: " + ORT_ERROR)
             model_id = (qs.get("model") or ["rapido"])[0]
-            if model_id not in MODELS:
+            if model_id not in MODELS or model_id == "cori":
                 return self.send_error_json(400, f"Modello sconosciuto: {model_id}")
+            keep_choirs = (qs.get("keepChoirs") or ["0"])[0] in ("1", "true")
             length = int(self.headers.get("Content-Length") or 0)
             if length <= 0:
                 return self.send_error_json(400, "Upload vuoto.")
@@ -479,7 +543,7 @@ class Handler(BaseHTTPRequestHandler):
             ext = re.sub(r"[^A-Za-z0-9.]", "", Path(raw_name).suffix)[:10] or ".audio"
             job = Job(uuid.uuid4().hex, model_id,
                       (qs.get("title") or ["Canzone"])[0][:120],
-                      "input" + ext)
+                      "input" + ext, keep_choirs)
             job.dir.mkdir(parents=True, exist_ok=True)
             remaining = length
             with open(job.dir / job.filename, "wb") as out:

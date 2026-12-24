@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.4.0] - 2026-12-25
+
+- Mantieni i cori (sperimentale, spento di default): seconda passata
+  facoltativa col modello karaoke UVR_MDXNET_KARA_2 (~53 MB, scaricato
+  separatamente con verifica SHA-256) che divide voce principale e
+  cori/seconde voci. Non separa cantante 1 da cantante 2; artefatti
+  possibili soprattutto nei duetti.
+- Mixer a tre tracce Base / Voce principale / Cori con volume, mute,
+  solo e preset Base + cori, Base + voce principale, Solo cori e
+  Tutto; libreria, export WAV con metadati e invii suite aggiornati,
+  progetti vecchi a due stem invariati.
+- Server casa esteso in modo retrocompatibile (`keepChoirs=1`,
+  capabilities, risultati voce_principale/cori) per notebook e
+  telefono server aggiornati.
+
+
 ## [2.3.1] - 2026-12-24
 
 - Aggiornamenti OTA: sezione Aggiornamenti in Aspetto, controllo manuale via update.json, download con verifica SHA-256/package/firma e conferma Android (niente installazione silenziosa).

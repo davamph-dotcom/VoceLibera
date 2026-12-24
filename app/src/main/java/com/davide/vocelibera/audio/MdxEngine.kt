@@ -20,6 +20,12 @@ data class SeparationResult(
     val frames: Long,
     val elapsedMs: Long,
     val backend: String,
+    /** Solo "Mantieni i cori": voce principale e cori/seconde voci. */
+    val leadWav: File? = null,
+    val coriWav: File? = null,
+    /** Guadagno comune applicato agli stem (1 = nessuno), dichiarato. */
+    val commonScale: Float = 1f,
+    val choirElapsedMs: Long = 0,
 )
 
 /** Configurazioni motore provabili dal benchmark interno. */
@@ -40,9 +46,9 @@ object MdxEngine {
     private const val HOP = 1024
     private const val DIM_T = 256
     private const val CHUNK = HOP * (DIM_T - 1) // 261120 campioni (~5,9 s)
-    // Margine di contesto: Rapido 0,5 s/lato (meno blocchi, qualità quasi
-    // identica nelle prove), HQ 1 s/lato per massima qualità.
-    private fun marginFor(spec: ModelSpec) = if (spec.id == "hq") 44100 else 22050
+    // Margine di contesto dal ModelSpec: Rapido 0,5 s/lato (meno blocchi,
+    // qualità quasi identica nelle prove), HQ e Cori 1 s/lato.
+    private fun marginFor(spec: ModelSpec) = spec.margin
 
     private fun createSession(
         env: OrtEnvironment, modelFile: File, config: EngineConfig,
@@ -104,29 +110,36 @@ object MdxEngine {
         return results.sortedBy { it.second }
     }
 
-    fun separate(
-        rawMix: File,
+    /**
+     * Una passata MDX: raw float stereo in -> raw float stereo out
+     * (output diretto del modello, nessuna normalizzazione).
+     * Ritorna (backend, millisecondi).
+     */
+    private fun runModel(
+        rawInput: File,
         frames: Long,
         modelFile: File,
         spec: ModelSpec,
-        outDir: File,
+        rawOutput: File,
         onProgress: (Float, String) -> Unit,
         isCancelled: () -> Boolean,
-        config: EngineConfig = EngineConfig.CPU_ALL,
-        onBlock: (done: Int, total: Int, elapsedMs: Long) -> Unit = { _, _, _ -> },
-    ): SeparationResult {
+        config: EngineConfig,
+        onBlock: (done: Int, total: Int, elapsedMs: Long) -> Unit,
+        labelPrefix: String,
+    ): Pair<String, Long> {
         val t0 = System.currentTimeMillis()
-        outDir.mkdirs()
-        val rawBase = File(outDir, "base.raw")
         val nFft = spec.nFft
         val dimF = spec.dimF
+        val dimT = spec.dimT
+        val chunk = HOP * (dimT - 1)
         val fft = Fft(nFft)
         val window = FloatArray(nFft) { i ->
             (0.5 - 0.5 * cos(2.0 * PI * i / nFft)).toFloat() // Hann periodica
         }
         val winSq = FloatArray(nFft) { window[it] * window[it] }
         val margin = marginFor(spec)
-        val gen = CHUNK - 2 * margin
+        val gen = chunk - 2 * margin
+        require(gen > 0) { "Margine modello non valido per ${spec.label}" }
 
         val env = OrtEnvironment.getEnvironment()
         var backend = config.label
@@ -137,48 +150,47 @@ object MdxEngine {
             createSession(env, modelFile, EngineConfig.CPU_ALL)
         }
 
-        val input = FloatArray(4 * dimF * DIM_T)
+        val input = FloatArray(4 * dimF * dimT)
         val re = FloatArray(nFft)
         val im = FloatArray(nFft)
         val totalChunks = ((frames + gen - 1) / gen).toInt().coerceAtLeast(1)
 
         try {
-            RandomAccessFile(rawMix, "r").use { raf ->
-                BufferedOutputStream(rawBase.outputStream(), 64 * 1024).use { out ->
+            RandomAccessFile(rawInput, "r").use { raf ->
+                BufferedOutputStream(rawOutput.outputStream(), 64 * 1024).use { out ->
                     val bb = ByteBuffer.allocate(gen * 8).order(ByteOrder.LITTLE_ENDIAN)
                     for (chunkIdx in 0 until totalChunks) {
                         if (isCancelled()) throw InterruptedException("Separazione annullata")
                         val genStart = chunkIdx.toLong() * gen
-                        val seg = readRawSegment(raf, genStart - margin, CHUNK, frames)
+                        val seg = readRawSegment(raf, genStart - margin, chunk, frames)
 
-                        // ---- STFT -> tensore [1,4,dimF,256] ----
+                        // ---- STFT -> tensore [1,4,dimF,dimT] ----
                         input.fill(0f)
                         for (ch in 0..1) {
-                            for (frame in 0 until DIM_T) {
+                            for (frame in 0 until dimT) {
                                 val center = frame * HOP
                                 for (i in 0 until nFft) {
                                     val idx = center - nFft / 2 + i
-                                    // reflect padding ai bordi del blocco
                                     val src = when {
                                         idx < 0 -> -idx
-                                        idx >= CHUNK -> 2 * (CHUNK - 1) - idx
+                                        idx >= chunk -> 2 * (chunk - 1) - idx
                                         else -> idx
-                                    }.coerceIn(0, CHUNK - 1)
+                                    }.coerceIn(0, chunk - 1)
                                     re[i] = seg[ch][src] * window[i]
                                     im[i] = 0f
                                 }
                                 fft.forward(re, im)
-                                val planeRe = (ch * 2) * dimF * DIM_T
-                                val planeIm = (ch * 2 + 1) * dimF * DIM_T
+                                val planeRe = (ch * 2) * dimF * dimT
+                                val planeIm = (ch * 2 + 1) * dimF * dimT
                                 for (bin in 3 until dimF) { // bin 0..2 azzerati come UVR
-                                    input[planeRe + bin * DIM_T + frame] = re[bin]
-                                    input[planeIm + bin * DIM_T + frame] = im[bin]
+                                    input[planeRe + bin * dimT + frame] = re[bin]
+                                    input[planeIm + bin * dimT + frame] = im[bin]
                                 }
                             }
                         }
 
                         // ---- Inferenza ONNX ----
-                        val shape = longArrayOf(1, 4, dimF.toLong(), DIM_T.toLong())
+                        val shape = longArrayOf(1, 4, dimF.toLong(), dimT.toLong())
                         val output: FloatArray = OnnxTensor.createTensor(
                             env, FloatBuffer.wrap(input), shape
                         ).use { tensor ->
@@ -192,18 +204,17 @@ object MdxEngine {
                         }
 
                         // ---- iSTFT con overlap-add ----
-                        val acc = Array(2) { FloatArray(CHUNK + nFft) }
-                        val wsum = FloatArray(CHUNK + nFft)
-                        for (ch in 0..1) {
-                            for (frame in 0 until DIM_T) {
+                        val acc = Array(2) { FloatArray(chunk + nFft) }
+                        val wsum = FloatArray(chunk + nFft)
+                        for (ch in 0 until 2) {
+                            for (frame in 0 until dimT) {
                                 re.fill(0f); im.fill(0f)
-                                val planeRe = (ch * 2) * dimF * DIM_T
-                                val planeIm = (ch * 2 + 1) * dimF * DIM_T
+                                val planeRe = (ch * 2) * dimF * dimT
+                                val planeIm = (ch * 2 + 1) * dimF * dimT
                                 for (bin in 0 until dimF) {
-                                    re[bin] = output[planeRe + bin * DIM_T + frame]
-                                    im[bin] = output[planeIm + bin * DIM_T + frame]
+                                    re[bin] = output[planeRe + bin * dimT + frame]
+                                    im[bin] = output[planeIm + bin * dimT + frame]
                                 }
-                                // spettro coniugato simmetrico per IFFT reale
                                 for (bin in 1 until nFft / 2) {
                                     re[nFft - bin] = re[bin]
                                     im[nFft - bin] = -im[bin]
@@ -216,9 +227,7 @@ object MdxEngine {
                                 }
                             }
                         }
-                        // Estrai solo la parte centrale utile (gen campioni).
                         bb.clear()
-                        // acc è spostato di nFft/2 rispetto a seg (centri STFT).
                         for (i in 0 until gen) {
                             val idx = margin + nFft / 2 + i
                             val w = if (wsum[idx] > 1e-8f) wsum[idx] else 1f
@@ -237,7 +246,8 @@ object MdxEngine {
                         val eta = if (done > 0) elapsed / done * (totalChunks - done) else 0.0
                         onProgress(
                             done.toFloat() / totalChunks,
-                            "Blocco $done di $totalChunks · trascorsi ${elapsed.toInt()}s" +
+                            labelPrefix + "Blocco $done di $totalChunks · " +
+                                "trascorsi ${elapsed.toInt()}s" +
                                 if (eta > 1) " · restano circa ${eta.toInt()}s" else ""
                         )
                     }
@@ -246,21 +256,89 @@ object MdxEngine {
         } finally {
             runCatching { session.close() }
         }
+        return backend to (System.currentTimeMillis() - t0)
+    }
 
-        // Normalizzazione comune (stesso guadagno base/voce, niente clipping).
-        val (peakBase, peakVoc) = peaks(rawMix, rawBase, frames, spec.compensate)
-        val peak = maxOf(peakBase, peakVoc)
-        val scale = if (peak > 0.891f) 0.891f / peak else 1f // -1 dBFS, mai clipping duro
+    fun separate(
+        rawMix: File,
+        frames: Long,
+        modelFile: File,
+        spec: ModelSpec,
+        outDir: File,
+        onProgress: (Float, String) -> Unit,
+        isCancelled: () -> Boolean,
+        config: EngineConfig = EngineConfig.CPU_ALL,
+        onBlock: (done: Int, total: Int, elapsedMs: Long) -> Unit = { _, _, _ -> },
+        keepChoirs: Boolean = false,
+        choirModelFile: File? = null,
+        choirConfig: EngineConfig = EngineConfig.CPU_ALL,
+    ): SeparationResult {
+        val t0 = System.currentTimeMillis()
+        outDir.mkdirs()
+        val rawBase = File(outDir, "base.raw")
+        val baseWav = File(outDir, ChoirLogic.Files.BASE)
+        val voceWav = File(outDir, ChoirLogic.Files.VOCE)
 
-        val baseWav = File(outDir, "base.wav")
-        val voceWav = File(outDir, "voce.wav")
+        if (!keepChoirs) {
+            // Percorso predefinito invariato: base prevista, voce residuo,
+            // normalizzazione comune a -1 dBFS.
+            val (backend, _) = runModel(
+                rawMix, frames, modelFile, spec, rawBase,
+                onProgress, isCancelled, config, onBlock, "")
+            val (peakBase, peakVoc) = peaks(rawMix, rawBase, frames, spec.compensate)
+            val scale = ChoirLogic.commonScale(listOf(peakBase, peakVoc))
+            writeWavMix(baseWav, frames, rawBase, 1f, scale = scale)
+            writeWavMix(voceWav, frames, rawMix, 1f, rawBase,
+                subtractBCompensate = spec.compensate, scale = scale)
+            return SeparationResult(
+                baseWav, voceWav, frames,
+                System.currentTimeMillis() - t0, backend,
+                commonScale = scale,
+            )
+        }
+
+        // "Mantieni i cori" (v2.4.0): prima passata base/voci complete,
+        // seconda passata KARA_2 sulle voci complete. Output diretto
+        // KARA_2 = cori/seconde voci; voce principale = voci - cori*1.065.
+        val kara = Models.CORI
+        val karaFile = choirModelFile
+            ?: throw IllegalStateException(
+                "Modello Cori non scaricato: scaricalo in Motore/Server " +
+                    "oppure disattiva Mantieni i cori.")
+        val (backend, _) = runModel(
+            rawMix, frames, modelFile, spec, rawBase,
+            { p, label -> onProgress(p * 0.52f, "Passata 1/2 base e voci · $label") },
+            isCancelled, config, onBlock, "")
+        if (isCancelled()) throw InterruptedException("Separazione annullata")
+        val rawVoce = File(outDir, "voce.raw")
+        writeRawDerived(rawVoce, frames, rawMix, 1f, rawBase, spec.compensate)
+        val rawCori = File(outDir, "cori.raw")
+        val (choirBackend, choirMs) = runModel(
+            rawVoce, frames, karaFile, kara, rawCori,
+            { p, label ->
+                onProgress(0.52f + p * 0.43f,
+                    "Passata 2/2 cori (sperimentale) · $label")
+            },
+            isCancelled, choirConfig, onBlock, "")
+        onProgress(0.97f, "Scrivo base, voce principale e cori…")
+        // Guadagno comune a stem e mix preset: rapporti invariati,
+        // cori mai alzati in silenzio, niente clipping duro.
+        val pk = choirPeaks(rawBase, rawVoce, rawCori, frames)
+        val scale = ChoirLogic.commonScale(pk.all())
         writeWavMix(baseWav, frames, rawBase, 1f, scale = scale)
-        writeWavMix(voceWav, frames, rawMix, 1f, rawBase,
-            subtractBCompensate = spec.compensate, scale = scale)
-        // Conserva base.raw per export mix futuri; rimuovi solo se enorme? No: serve.
+        writeWavMix(voceWav, frames, rawVoce, 1f, scale = scale)
+        val leadWav = File(outDir, ChoirLogic.Files.LEAD)
+        val coriWav = File(outDir, ChoirLogic.Files.CORI)
+        writeWavMix(leadWav, frames, rawVoce, 1f, rawCori,
+            subtractBCompensate = ChoirLogic.COMPENSATION, scale = scale)
+        writeWavMix(coriWav, frames, rawCori, 1f, scale = scale)
+        onProgress(1f, "Base, voce principale e cori pronti")
         return SeparationResult(
             baseWav, voceWav, frames,
-            System.currentTimeMillis() - t0, backend,
+            System.currentTimeMillis() - t0,
+            "$backend + cori $choirBackend",
+            leadWav = leadWav, coriWav = coriWav,
+            commonScale = scale, choirElapsedMs = choirMs,
         )
     }
 }

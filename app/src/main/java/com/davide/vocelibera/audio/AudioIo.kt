@@ -314,3 +314,98 @@ fun peaks(rawMix: File, rawBase: File, frames: Long, compensate: Float): Pair<Fl
     }
     return peakBase to peakVoc
 }
+
+/**
+ * Scrive un raw float derivato: out = A*gainA - B*subtractB (se B c'è).
+ * Usato per la traccia voci complete (mix - base*comp) da dare in pasto
+ * alla seconda passata cori, senza normalizzazione intermedia: i livelli
+ * relativi restano quelli reali e il guadagno comune si applica solo
+ * agli WAV finali, dichiarato nel log.
+ */
+fun writeRawDerived(
+    outFile: File, frames: Long,
+    rawA: File, gainA: Float,
+    rawB: File? = null, subtractB: Float = 0f,
+) {
+    val rafA = RandomAccessFile(rawA, "r")
+    val rafB = rawB?.let { RandomAccessFile(it, "r") }
+    try {
+        BufferedOutputStream(outFile.outputStream(), 64 * 1024).use { out ->
+            val block = 16384
+            var pos = 0L
+            val bb = ByteBuffer.allocate(block * 8).order(ByteOrder.LITTLE_ENDIAN)
+            while (pos < frames) {
+                val count = min(block.toLong(), frames - pos).toInt()
+                val a = readRawSegment(rafA, pos, count, frames)
+                val b = rafB?.let { readRawSegment(it, pos, count, frames) }
+                bb.clear()
+                for (i in 0 until count) {
+                    for (ch in 0..1) {
+                        var v = a[ch][i] * gainA
+                        if (b != null) v -= b[ch][i] * subtractB
+                        bb.putFloat(v)
+                    }
+                }
+                out.write(bb.array(), 0, bb.position())
+                pos += count
+            }
+        }
+    } finally {
+        rafA.close(); rafB?.close()
+    }
+}
+
+data class ChoirPeaks(
+    val base: Float,
+    val voce: Float,
+    val lead: Float,
+    val cori: Float,
+    val baseCori: Float,
+    val baseLead: Float,
+    val tutto: Float,
+) {
+    fun all(): List<Float> =
+        listOf(base, voce, lead, cori, baseCori, baseLead, tutto)
+}
+
+/**
+ * Picchi di stem e mix preset "Mantieni i cori" dai raw float:
+ * base, voci complete, cori diretti KARA_2, voce principale residuo
+ * (voci - cori*1.065) e somme base+cori / base+principale / tutto.
+ * Serve al guadagno comune anti-clipping senza alterare i rapporti.
+ */
+fun choirPeaks(
+    rawBase: File, rawVoce: File, rawCori: File, frames: Long,
+): ChoirPeaks {
+    var pBase = 0f; var pVoce = 0f; var pLead = 0f; var pCori = 0f
+    var pBaseCori = 0f; var pBaseLead = 0f; var pTutto = 0f
+    RandomAccessFile(rawBase, "r").use { rafBase ->
+        RandomAccessFile(rawVoce, "r").use { rafVoce ->
+            RandomAccessFile(rawCori, "r").use { rafCori ->
+                var pos = 0L
+                val block = 16384
+                while (pos < frames) {
+                    val count = min(block.toLong(), frames - pos).toInt()
+                    val base = readRawSegment(rafBase, pos, count, frames)
+                    val voce = readRawSegment(rafVoce, pos, count, frames)
+                    val cori = readRawSegment(rafCori, pos, count, frames)
+                    for (ch in 0..1) for (i in 0 until count) {
+                        val b = base[ch][i]
+                        val v = voce[ch][i]
+                        val c = cori[ch][i]
+                        val lead = ChoirLogic.leadSample(v, c)
+                        pBase = maxOf(pBase, abs(b))
+                        pVoce = maxOf(pVoce, abs(v))
+                        pLead = maxOf(pLead, abs(lead))
+                        pCori = maxOf(pCori, abs(c))
+                        pBaseCori = maxOf(pBaseCori, abs(b + c))
+                        pBaseLead = maxOf(pBaseLead, abs(b + lead))
+                        pTutto = maxOf(pTutto, abs(b + lead + c))
+                    }
+                    pos += count
+                }
+            }
+        }
+    }
+    return ChoirPeaks(pBase, pVoce, pLead, pCori, pBaseCori, pBaseLead, pTutto)
+}

@@ -227,13 +227,14 @@ fun androidCapabilities(ctx: Context): ServerCapabilities {
     }
     val engine = EnginePrefs.get(ctx, Models.RAPIDO.id)
     return ServerCapabilities(
-        version = "2.0.0-android",
+        version = "2.4.0-android",
         onnxruntime = true,
         providers = listOf("Android · ${engine.label}"),
         // Sul telefono decodifica MediaCodec: tutti i formati comuni.
         ffmpeg = true,
         models = models,
         maxUploadMb = 500,
+        keepChoirs = true,
     )
 }
 
@@ -252,15 +253,18 @@ fun androidJobExecutor(ctx: Context): JobExecutor = JobExecutor { job, onProgres
             "Il telefono server è occupato in una separazione locale: riprova dopo.")
     }
     val spec = Models.byId(job.modelId)
-    if (!Models.isDownloaded(appCtx, spec)) {
-        onProgress(0.01f, "Scarico il modello ${spec.label} sul telefono server…")
-        val result = runBlocking { Models.download(appCtx, spec) }
-        result.getOrElse {
-            throw IllegalStateException(
-                "Modello ${spec.label} non presente sul telefono server e " +
-                    "download fallito: ${it.message}")
+    val needed = if (job.keepChoirs) listOf(spec, Models.CORI) else listOf(spec)
+    for (need in needed) {
+        if (!Models.isDownloaded(appCtx, need)) {
+            onProgress(0.01f, "Scarico il modello ${need.label} sul telefono server…")
+            val result = runBlocking { Models.download(appCtx, need) }
+            result.getOrElse {
+                throw IllegalStateException(
+                    "Modello ${need.label} non presente sul telefono server e " +
+                        "download fallito: ${it.message}")
+            }
+            if (isCancelled()) throw InterruptedException("Annullato")
         }
-        if (isCancelled()) throw InterruptedException("Annullato")
     }
     val modelFile = Models.file(appCtx, spec)
     onProgress(0.10f, "Decodifica audio sul telefono server…")
@@ -283,6 +287,9 @@ fun androidJobExecutor(ctx: Context): JobExecutor = JobExecutor { job, onProgres
         onProgress = { p, label -> onProgress(0.18f + p * 0.80f, label) },
         isCancelled = isCancelled,
         config = engine,
+        keepChoirs = job.keepChoirs,
+        choirModelFile = if (job.keepChoirs) Models.file(appCtx, Models.CORI) else null,
+        choirConfig = EnginePrefs.get(appCtx, Models.CORI.id),
     )
     runCatching { rawMix.delete() }
     runCatching { File(job.dir, "mix.raw.native").delete() }

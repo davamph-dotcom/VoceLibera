@@ -3,7 +3,8 @@ Copyright (C) Davide
 
 Componenti di terze parti:
 
-- Modelli MDX-Net "UVR-MDX-NET-Inst_Main" e "UVR-MDX-NET-Inst_HQ_3" di
+- Modelli MDX-Net "UVR-MDX-NET-Inst_Main", "UVR-MDX-NET-Inst_HQ_3" e
+  "UVR_MDXNET_KARA_2" (seconda passata cori facoltativa) di
   Ultimate Vocal Remover (Anjok07, aufr33 e collaboratori), architettura
   MDX-Net di KUIELab (Korea University). I modelli non sono inclusi nell'APK:
   vengono scaricati dal repository pubblico dei modelli UVR

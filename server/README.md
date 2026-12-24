@@ -14,6 +14,12 @@ invio**; di default VoceLibera resta 100% locale e offline.
   base/voce restano finché l'app non le scarica e cancella il job
   (o dopo 1 ora, scadenza automatica).
 - Accesso protetto da **token** obbligatorio.
+- **Mantieni i cori (server 1.1.0, app 2.4.0)**: con `keepChoirs=1`
+  seconda passata sperimentale col modello karaoke UVR_MDXNET_KARA_2
+  (~53 MB, scaricato separatamente con SHA-256) che produce anche
+  voce principale e cori/seconde voci. Non separa cantante 1 da
+  cantante 2; artefatti possibili nei duetti. Client vecchi senza
+  il parametro continuano a ricevere solo base/voce.
 
 ## Avvio rapido sul tuo PC (consigliato: gratis e privato)
 
@@ -107,10 +113,11 @@ Tutte le rotte tranne `/health` richiedono `Authorization: Bearer <token>`.
 |---|---|
 | `GET /health` | vivo + versione (senza token) |
 | `GET /capabilities` | provider, ffmpeg, modelli scaricati, coda |
-| `POST /jobs?model=rapido\|hq&title=…` | upload file grezzo (header `X-Filename`), risponde 202 + job |
+| `POST /jobs?model=rapido\|hq&title=…[&keepChoirs=1]` | upload file grezzo (header `X-Filename`), risponde 202 + job |
 | `GET /jobs/{id}` | stato: queued/running/done/error/cancelled, progress, label |
 | `POST /jobs/{id}/cancel` | annulla |
 | `GET /jobs/{id}/result/base.wav` · `voce.wav` | scarica il risultato |
+| `GET /jobs/{id}/result/voce_principale.wav` · `cori.wav` | solo job `keepChoirs=1` |
 | `DELETE /jobs/{id}` | cancella job e file dal server |
 
 Variabili: `PORT` (8765), `HOST` (0.0.0.0), `VOCELIBERA_TOKEN`,

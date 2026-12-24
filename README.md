@@ -10,6 +10,13 @@ sul telefono, senza server, account o pubblicità.
 - Importazione MP3/M4A/FLAC/WAV/OGG, separazione in background con notifica.
 - Mixer karaoke: preset Karaoke / Voce guida / Originale / Solo voce,
   slider voce e base, loop A–B per esercitarsi.
+- Mantieni i cori (v2.4.0, sperimentale, spento di default): seconda
+  passata facoltativa col modello karaoke UVR_MDXNET_KARA_2 (~53 MB,
+  scaricato separatamente con SHA-256) che divide voce principale e
+  cori/seconde voci; mixer a tre tracce con mute/solo e preset
+  Base + cori. Non separa cantante 1 da cantante 2 e può dare
+  artefatti nei duetti. Disponibile in Locale e sul server di casa
+  aggiornato (notebook o telefono server), con consenso a ogni invio.
 - Export WAV di base, voce e mix corrente in Download/VoceLibera, condivisione.
 - Metadati musicali (v1.7.0): artista/album/titolo/anno/traccia/genere e
   copertina letti dai tag della sorgente (ID3, Vorbis FLAC/OGG, MP4/M4A,
@@ -83,13 +90,15 @@ Requisiti: Android 8.0+ (API 26), processore arm64.
 ## Note tecniche
 
 Il modello prevede lo spettrogramma della base; la voce è ricavata come
-`mix - base * compensate`. STFT/iSTFT e chunking con margine di contesto
+`mix - base * compensate`. Con Mantieni i cori, il modello karaoke
+prevede cori/seconde voci e la voce principale è
+`voci - cori * 1.065`, con guadagno comune anti-clipping dichiarato. STFT/iSTFT e chunking con margine di contesto
 seguono il contratto dei modelli MDX-Net (44,1 kHz stereo, hop 1024,
 256 frame per blocco). Elaborazione in streaming su disco per contenere la RAM.
 
 ## Pubblicazione GitHub
 
-- Versione corrente: **2.3.1**
+- Versione corrente: **2.4.0**
 - Storico delle versioni: [CHANGELOG.md](CHANGELOG.md)
 - Licenza: [GPL-3.0](LICENSE). Chi riusa o modifica il codice deve mantenere il progetto open source secondo i termini della licenza.
 - La chiave di firma e le sue password non sono incluse: per compilare una release occorre configurare una propria firma in `keystore.properties` (file escluso da Git).

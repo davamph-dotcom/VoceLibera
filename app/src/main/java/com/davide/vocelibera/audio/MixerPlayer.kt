@@ -51,6 +51,12 @@ class MixerPlayer {
     val durationMs = MutableStateFlow(0L)
     val voiceGain = MutableStateFlow(0f)   // default karaoke: solo base
     val baseGain = MutableStateFlow(1f)
+    /** Solo progetti "Mantieni i cori": voce principale e cori. */
+    val leadGain = MutableStateFlow(0f)
+    val coriGain = MutableStateFlow(1f)
+    val mutedStems = MutableStateFlow<Set<ChoirLogic.Stem>>(emptySet())
+    val soloStems = MutableStateFlow<Set<ChoirLogic.Stem>>(emptySet())
+    val hasChoirs = MutableStateFlow(false)
     val loopA = MutableStateFlow<Long?>(null)
     val loopB = MutableStateFlow<Long?>(null)
     val semitones = MutableStateFlow(0)
@@ -59,6 +65,8 @@ class MixerPlayer {
 
     private var baseFile: File? = null
     private var voceFile: File? = null
+    private var leadFile: File? = null
+    private var coriFile: File? = null
     private var frames: Long = 0
     @Volatile private var seekFrame: Long = -1
     @Volatile private var currentFrame: Long = 0
@@ -91,13 +99,28 @@ class MixerPlayer {
      * il servizio: ci pensa il ticker del servizio (o il play subito
      * dopo, che aggiorna titolo/stato) — niente flicker di notifica.
      */
-    fun load(base: File, voce: File): Boolean {
+    fun load(
+        base: File, voce: File,
+        lead: File? = null, cori: File? = null,
+    ): Boolean {
         if (baseFile?.absolutePath == base.absolutePath &&
-            voceFile?.absolutePath == voce.absolutePath && frames > 0) {
+            voceFile?.absolutePath == voce.absolutePath &&
+            leadFile?.absolutePath == lead?.absolutePath &&
+            coriFile?.absolutePath == cori?.absolutePath && frames > 0) {
             return true
         }
         stopInternal()
         baseFile = base; voceFile = voce
+        leadFile = lead?.takeIf { it.exists() }
+        coriFile = cori?.takeIf { it.exists() }
+        hasChoirs.value = leadFile != null && coriFile != null
+        mutedStems.value = emptySet()
+        soloStems.value = emptySet()
+        if (hasChoirs.value) {
+            // Default "Mantieni i cori": canta lui sopra base + cori.
+            baseGain.value = 1f; voiceGain.value = 0f
+            leadGain.value = 0f; coriGain.value = 1f
+        }
         frames = ((base.length() - 44) / 4).coerceAtLeast(0)
         durationMs.value = frames * 1000 / TARGET_SR
         currentFrame = 0
@@ -128,6 +151,8 @@ class MixerPlayer {
     fun play() {
         val base = baseFile ?: return
         val voce = voceFile ?: return
+        val lead = leadFile
+        val cori = coriFile
         if (isPlaying.value) return
         error.value = null
         val gen = ++generation
@@ -165,10 +190,14 @@ class MixerPlayer {
             at.play()
             var rafBase: RandomAccessFile? = null
             var rafVoce: RandomAccessFile? = null
+            var rafLead: RandomAccessFile? = null
+            var rafCori: RandomAccessFile? = null
             try {
                 rafBase = RandomAccessFile(base, "r")
                 rafVoce = RandomAccessFile(voce, "r")
-                playLoop(at, rafBase, rafVoce, gen, startFrame)
+                rafLead = lead?.let { RandomAccessFile(it, "r") }
+                rafCori = cori?.let { RandomAccessFile(it, "r") }
+                playLoop(at, rafBase, rafVoce, rafLead, rafCori, gen, startFrame)
             } catch (e: Exception) {
                 if (gen == generation && isPlaying.value) {
                     val msg = "Errore riproduzione mixer: ${e.message}"
@@ -184,6 +213,8 @@ class MixerPlayer {
             } finally {
                 runCatching { rafBase?.close() }
                 runCatching { rafVoce?.close() }
+                runCatching { rafLead?.close() }
+                runCatching { rafCori?.close() }
                 runCatching { at.pause(); at.flush(); at.release() }
                 if (track === at) track = null
             }
@@ -192,11 +223,14 @@ class MixerPlayer {
 
     private fun CoroutineScope.playLoop(
         at: AudioTrack, rafBase: RandomAccessFile, rafVoce: RandomAccessFile,
+        rafLead: RandomAccessFile?, rafCori: RandomAccessFile?,
         gen: Int, startFrame: Long,
     ) {
         val block = 4096
         val bytesBase = ByteArray(block * 4)
         val bytesVoce = ByteArray(block * 4)
+        val bytesLead = ByteArray(block * 4)
+        val bytesCori = ByteArray(block * 4)
         val mixed = FloatArray(block * 2)
         val outFloat = FloatArray(block * 2)
         val out = ByteBuffer.allocate(block * 4).order(ByteOrder.LITTLE_ENDIAN)
@@ -239,18 +273,45 @@ class MixerPlayer {
         }
 
         fun readMixed(fromFrame: Long, count: Int) {
-            rafBase.seek(44 + fromFrame * 4)
-            rafBase.readFully(bytesBase, 0, count * 4)
-            rafVoce.seek(44 + fromFrame * 4)
-            rafVoce.readFully(bytesVoce, 0, count * 4)
-            val sb = ByteBuffer.wrap(bytesBase).order(ByteOrder.LITTLE_ENDIAN)
-                .asShortBuffer()
-            val sv = ByteBuffer.wrap(bytesVoce).order(ByteOrder.LITTLE_ENDIAN)
-                .asShortBuffer()
-            val gBase = baseGain.value
-            val gVoce = voiceGain.value
+            fun readInto(raf: RandomAccessFile?, bytes: ByteArray) {
+                if (raf == null) { bytes.fill(0); return }
+                raf.seek(44 + fromFrame * 4)
+                val want = count * 4
+                var got = 0
+                while (got < want) {
+                    val r = raf.read(bytes, got, want - got)
+                    if (r < 0) {
+                        java.util.Arrays.fill(bytes, got, want, 0)
+                        break
+                    }
+                    got += r
+                }
+            }
+            readInto(rafBase, bytesBase)
+            readInto(rafVoce, bytesVoce)
+            readInto(rafLead, bytesLead)
+            readInto(rafCori, bytesCori)
+            fun shorts(bytes: ByteArray) =
+                ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            val sb = shorts(bytesBase); val sv = shorts(bytesVoce)
+            val sl = shorts(bytesLead); val sc = shorts(bytesCori)
+            val gains = ChoirLogic.Gains(
+                baseGain.value, voiceGain.value, leadGain.value, coriGain.value)
+            val muted = mutedStems.value; val solo = soloStems.value
+            val gBase = ChoirLogic.effectiveGain(
+                ChoirLogic.Stem.BASE, gains, muted, solo)
+            // Con cori, la voce completa non suona nel mixer a tre
+            // tracce (sarebbe principale+cori già sommati): suonano
+            // principale e cori separati. Senza cori, voce completa.
+            val gVoce = if (rafLead != null && rafCori != null) 0f else
+                ChoirLogic.effectiveGain(ChoirLogic.Stem.VOCE, gains, muted, solo)
+            val gLead = ChoirLogic.effectiveGain(
+                ChoirLogic.Stem.LEAD, gains, muted, solo)
+            val gCori = ChoirLogic.effectiveGain(
+                ChoirLogic.Stem.CORI, gains, muted, solo)
             for (i in 0 until count * 2)
-                mixed[i] = (sb.get(i) * gBase + sv.get(i) * gVoce) / 32768f
+                mixed[i] = (sb.get(i) * gBase + sv.get(i) * gVoce +
+                    sl.get(i) * gLead + sc.get(i) * gCori) / 32768f
         }
 
         var finished = false
@@ -331,6 +392,28 @@ class MixerPlayer {
                 positionMs.value = currentFrame * 1000 / TARGET_SR
             }
         }
+    }
+
+    fun toggleMute(stem: ChoirLogic.Stem) {
+        mutedStems.value =
+            if (stem in mutedStems.value) mutedStems.value - stem
+            else mutedStems.value + stem
+    }
+
+    fun toggleSolo(stem: ChoirLogic.Stem) {
+        soloStems.value =
+            if (stem in soloStems.value) soloStems.value - stem
+            else soloStems.value + stem
+    }
+
+    fun applyPreset(preset: ChoirLogic.Preset) {
+        baseGain.value = preset.gains.base
+        voiceGain.value = preset.gains.voce
+        leadGain.value = preset.gains.lead
+        coriGain.value = preset.gains.cori
+        mutedStems.value = emptySet()
+        soloStems.value = emptySet()
+        AppState.addLog("Mixer: preset ${preset.label}")
     }
 
     /**

@@ -27,6 +27,8 @@ import kotlin.concurrent.thread
  *   POST   /jobs/{id}/cancel                (Bearer)
  *   GET    /jobs/{id}/result/base.wav       (Bearer)
  *   GET    /jobs/{id}/result/voce.wav       (Bearer)
+ *   GET    /jobs/{id}/result/voce_principale.wav|cori.wav
+ *          (Bearer, solo job keepChoirs=1, v2.4.0)
  *   DELETE /jobs/{id}                       (Bearer)
  *
  * Nessuna dipendenza Android in questo file: la separazione vera è
@@ -49,12 +51,13 @@ data class ServerCapabilities(
     val ffmpeg: Boolean,
     val models: Map<String, ModelCapability>,
     val maxUploadMb: Int,
+    val keepChoirs: Boolean = false,
 )
 
 data class JobOutcome(val backend: String, val durationMs: Long)
 
 fun interface JobExecutor {
-    /** Esegue la separazione; deve produrre base.wav e voce.wav in job.dir. */
+    /** Esegue la separazione; base.wav e voce.wav in job.dir (+ voce_principale/cori se keepChoirs). */
     fun execute(
         job: ServerJob,
         onProgress: (Float, String) -> Unit,
@@ -69,6 +72,7 @@ class ServerJob(
     val dir: File,
     val inputFile: File,
     val clientIp: String,
+    val keepChoirs: Boolean = false,
 ) {
     @Volatile var state: String = "queued" // queued|running|done|error|cancelled
     @Volatile var progress: Float = 0f
@@ -90,6 +94,7 @@ class ServerJob(
         append(",\"model\":").append(jsonString(modelId))
         append(",\"backend\":").append(jsonString(backend))
         append(",\"durationMs\":").append(durationMs)
+        append(",\"keepChoirs\":").append(keepChoirs)
         append('}')
     }
 }
@@ -212,7 +217,11 @@ class HttpSeparationServer(
                 } else {
                     val base = File(job.dir, "base.wav")
                     val voce = File(job.dir, "voce.wav")
-                    if (base.length() <= 44 || voce.length() <= 44) {
+                    val lead = File(job.dir, "voce_principale.wav")
+                    val cori = File(job.dir, "cori.wav")
+                    if (base.length() <= 44 || voce.length() <= 44 ||
+                        (job.keepChoirs &&
+                            (lead.length() <= 44 || cori.length() <= 44))) {
                         throw IllegalStateException(
                             "Separazione senza risultato valido sul server.")
                     }
@@ -381,6 +390,7 @@ class HttpSeparationServer(
                     append(",\"queue\":{\"queued\":").append(queuedCount())
                     append(",\"running\":").append(runningCount()).append('}')
                     append(",\"maxUploadMb\":").append(cap.maxUploadMb)
+                    append(",\"keepChoirs\":").append(cap.keepChoirs)
                     append('}')
                 })
             }
@@ -392,7 +402,7 @@ class HttpSeparationServer(
                 val jobMatch = Regex("^/jobs/([0-9a-f-]+)$").matchEntire(path)
                 val cancelMatch = Regex("^/jobs/([0-9a-f-]+)/cancel$").matchEntire(path)
                 val resultMatch =
-                    Regex("^/jobs/([0-9a-f-]+)/result/(base|voce)\\.wav$").matchEntire(path)
+                    Regex("^/jobs/([0-9a-f-]+)/result/(base|voce|voce_principale|cori)\\.wav$").matchEntire(path)
                 when {
                     req.method == "GET" && jobMatch != null -> {
                         if (!requireAuth(req, out, clientIp)) return
@@ -458,8 +468,14 @@ class HttpSeparationServer(
             return
         }
         val modelId = req.query["model"] ?: "rapido"
-        if (modelId !in cap.models) {
+        if (modelId !in cap.models || modelId == "cori") {
             sendError(out, 400, "Modello sconosciuto: $modelId")
+            return
+        }
+        val keepChoirs = req.query["keepChoirs"] in setOf("1", "true")
+        if (keepChoirs && !cap.keepChoirs) {
+            sendError(out, 400,
+                "Questo server non supporta Mantieni i cori: aggiorna VoceLibera sul telefono server.")
             return
         }
         val declared = req.header("content-length")?.toLongOrNull()
@@ -509,7 +525,7 @@ class HttpSeparationServer(
             return
         }
         val title = (req.query["title"] ?: "Canzone").take(120)
-        val job = ServerJob(id, modelId, title, dir, inputFile, clientIp)
+        val job = ServerJob(id, modelId, title, dir, inputFile, clientIp, keepChoirs)
         jobs[id] = job
         queue.put(job)
         log("Job ${id.take(8)} in coda: \"$title\" " +

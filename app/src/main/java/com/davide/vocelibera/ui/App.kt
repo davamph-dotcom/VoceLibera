@@ -78,6 +78,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -124,6 +125,7 @@ import com.davide.vocelibera.SeparationService
 import com.davide.vocelibera.SongResult
 import com.davide.vocelibera.WorkState
 import com.davide.vocelibera.audio.AudioInfo
+import com.davide.vocelibera.audio.ChoirLogic
 import com.davide.vocelibera.PitchTempoPrefs
 import com.davide.vocelibera.audio.MixerPlayer
 import com.davide.vocelibera.audio.Models
@@ -391,8 +393,13 @@ private fun scanLibrary(ctx: Context): List<SongResult> {
         // base.wav interno resta WAV semplice (header 44 byte): i tag
         // vengono scritti solo nelle copie di export/handoff.
         val frames = (base.length() - 44) / 4
+        val lead = File(dir, ChoirLogic.Files.LEAD)
+        val cori = File(dir, ChoirLogic.Files.CORI)
         SongResult(dir, title, meta, MetaReader.coverFileIn(dir),
-            base, voce, frames * 1000 / 44100, model, 0)
+            base, voce,
+            lead.takeIf { it.exists() && cori.exists() },
+            cori.takeIf { it.exists() && lead.exists() },
+            frames * 1000 / 44100, model, 0)
     }?.sortedByDescending { it.dir.lastModified() } ?: emptyList()
     if (migrated > 0) AppState.addLog(
         "Libreria: metadati creati per $migrated separazioni esistenti (da titolo)")
@@ -574,13 +581,21 @@ private fun launchKaraokeHandoff(
     onMissing: (File, String) -> Unit,
 ) {
     scope.launch {
+        // Con i cori: a Video/Karaoke va base+cori come base (canti tu
+        // la principale sopra le armonie) e voce principale come guida.
+        val baseSrc = if (result.hasChoirs) withContext(Dispatchers.IO) {
+            exportMixWav(result, 1f, 0f, 0f, 1f)
+        } else result.baseWav
         val base = withContext(Dispatchers.IO) {
-            prepareTaggedHandoffFile(ctx, result.baseWav, result.meta,
-                "base", result.coverFile)
+            prepareTaggedHandoffFile(ctx, baseSrc, result.meta,
+                if (result.hasChoirs) "base+cori" else "base",
+                result.coverFile)
         }
         val guide = withContext(Dispatchers.IO) {
-            prepareTaggedHandoffFile(ctx, result.voceWav, result.meta,
-                "voce guida", result.coverFile)
+            prepareTaggedHandoffFile(
+                ctx, result.leadWav ?: result.voceWav, result.meta,
+                if (result.hasChoirs) "voce principale" else "voce guida",
+                result.coverFile)
         }
         // Titolo/artista dai metadati; fallback separazione "Artista - Brano"
         // per le separazioni vecchie senza meta completi.
@@ -596,65 +611,82 @@ private fun launchKaraokeHandoff(
     }
 }
 
-/** Esporta il mix corrente (base+voce con i guadagni del mixer) in un WAV. */
-private fun exportMixWav(result: SongResult, gainBase: Float, gainVoce: Float): File {
+/**
+ * Esporta il mix corrente in WAV: base/voce completa e, nei progetti
+ * "Mantieni i cori", voce principale/cori con i guadagni del mixer.
+ * Pre-scan picco e normalizzazione sicura a -1 dBFS se serve: mai
+ * clipping duro silenzioso, rapporti tra stem invariati.
+ */
+private fun exportMixWav(
+    result: SongResult, gainBase: Float, gainVoce: Float,
+    gainLead: Float = 0f, gainCori: Float = 0f,
+): File {
     val out = File(result.dir, "mix_karaoke.wav")
     val frames = (result.baseWav.length() - 44) / 4
-    // Protezione v1.3.1: pre-scan picco del mix coi guadagni correnti e
-    // normalizzazione sicura a -1 dBFS se serve: mai clipping duro silenzioso.
-    var peak = 0f
-    RandomAccessFile(result.baseWav, "r").use { rb ->
-        RandomAccessFile(result.voceWav, "r").use { rv ->
-            val bb = ByteArray(8192 * 4); val bv = ByteArray(8192 * 4)
-            var p0 = 0L
-            while (p0 < frames) {
-                val c = min(8192L, frames - p0).toInt()
-                rb.seek(44 + p0 * 4); rb.readFully(bb, 0, c * 4)
-                rv.seek(44 + p0 * 4); rv.readFully(bv, 0, c * 4)
-                val sb = ByteBuffer.wrap(bb).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                val sv = ByteBuffer.wrap(bv).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                for (i in 0 until c * 2) {
-                    val v = kotlin.math.abs(sb.get(i) * gainBase + sv.get(i) * gainVoce)
-                    if (v > peak) peak = v
-                }
-                p0 += c
-            }
+    val tracks = mutableListOf(result.baseWav to gainBase, result.voceWav to gainVoce)
+    result.leadWav?.let { tracks += it to gainLead }
+    result.coriWav?.let { tracks += it to gainCori }
+    val active = tracks.filter { it.second != 0f }
+        .ifEmpty { listOf(result.baseWav to 0f) }
+    fun readBlock(raf: RandomAccessFile, pos: Long, count: Int): ShortArray {
+        val bytes = ByteArray(count * 4)
+        raf.seek(44 + pos * 4)
+        var got = 0
+        while (got < count * 4) {
+            val r = raf.read(bytes, got, count * 4 - got)
+            if (r < 0) break
+            got += r
         }
+        val sb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        return ShortArray(count * 2) { sb.get(it) }
     }
-    val safeScale = if (peak > 32767f * 0.891f) (32767f * 0.891f) / peak else 1f
-    RandomAccessFile(result.baseWav, "r").use { rafBase ->
-        RandomAccessFile(result.voceWav, "r").use { rafVoce ->
-            out.outputStream().buffered().use { os ->
-                // header WAV PCM16 stereo 44.1k
-                val dataBytes = frames * 4
-                val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
-                    put("RIFF".toByteArray()); putInt((36 + dataBytes).toInt())
-                    put("WAVE".toByteArray()); put("fmt ".toByteArray())
-                    putInt(16); putShort(1); putShort(2)
-                    putInt(44100); putInt(44100 * 4); putShort(4); putShort(16)
-                    put("data".toByteArray()); putInt(dataBytes.toInt())
+    var peak = 0f
+    val rafs = active.map { RandomAccessFile(it.first, "r") }
+    try {
+        var pos = 0L
+        while (pos < frames) {
+            val count = min(8192L, frames - pos).toInt()
+            val blocks = rafs.map { readBlock(it, pos, count) }
+            for (i in 0 until count * 2) {
+                var v = 0f
+                for (k in blocks.indices) v += blocks[k][i] * active[k].second
+                val a = kotlin.math.abs(v)
+                if (a > peak) peak = a
+            }
+            pos += count
+        }
+        val safeScale = if (peak > 32767f * 0.891f) (32767f * 0.891f) / peak else 1f
+        if (safeScale < 1f) AppState.addLog(
+            "Export mix: guadagno di sicurezza %.2f dB anti-clipping"
+                .format(ChoirLogic.gainDb(safeScale)))
+        out.outputStream().buffered().use { os ->
+            val dataBytes = frames * 4
+            val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+                put("RIFF".toByteArray()); putInt((36 + dataBytes).toInt())
+                put("WAVE".toByteArray()); put("fmt ".toByteArray())
+                putInt(16); putShort(1); putShort(2)
+                putInt(44100); putInt(44100 * 4); putShort(4); putShort(16)
+                put("data".toByteArray()); putInt(dataBytes.toInt())
+            }
+            os.write(header.array())
+            var pos2 = 0L
+            val outBuf = ByteBuffer.allocate(8192 * 4).order(ByteOrder.LITTLE_ENDIAN)
+            while (pos2 < frames) {
+                val count = min(8192L, frames - pos2).toInt()
+                val blocks = rafs.map { readBlock(it, pos2, count) }
+                outBuf.clear()
+                for (i in 0 until count * 2) {
+                    var v = 0f
+                    for (k in blocks.indices) v += blocks[k][i] * active[k].second
+                    outBuf.putShort((v * safeScale).roundToInt()
+                        .coerceIn(-32768, 32767).toShort())
                 }
-                os.write(header.array())
-                val block = 8192
-                val bb = ByteArray(block * 4); val bv = ByteArray(block * 4)
-                val outBuf = ByteBuffer.allocate(block * 4).order(ByteOrder.LITTLE_ENDIAN)
-                var pos = 0L
-                while (pos < frames) {
-                    val count = min(block.toLong(), frames - pos).toInt()
-                    rafBase.seek(44 + pos * 4); rafBase.readFully(bb, 0, count * 4)
-                    rafVoce.seek(44 + pos * 4); rafVoce.readFully(bv, 0, count * 4)
-                    val sb = ByteBuffer.wrap(bb).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                    val sv = ByteBuffer.wrap(bv).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                    outBuf.clear()
-                    for (i in 0 until count * 2) {
-                        val v = (sb.get(i) * gainBase + sv.get(i) * gainVoce) * safeScale
-                        outBuf.putShort(v.roundToInt().coerceIn(-32768, 32767).toShort())
-                    }
-                    os.write(outBuf.array(), 0, outBuf.position())
-                    pos += count
-                }
+                os.write(outBuf.array(), 0, outBuf.position())
+                pos2 += count
             }
         }
+    } finally {
+        rafs.forEach { runCatching { it.close() } }
     }
     return out
 }
@@ -868,6 +900,9 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
     val downloadProgress by Models.downloadProgress.collectAsState()
 
     var selectedModel by remember { mutableStateOf(Models.RAPIDO) }
+    // "Mantieni i cori" sperimentale: spento di default, scelta ricordata
+    // solo nella sessione/schermata (rememberSaveable), mai imposto.
+    var keepChoirs by rememberSaveable { mutableStateOf(false) }
     var modelTick by remember { mutableStateOf(0) } // per rileggere stato download
     var benchRunning by remember { mutableStateOf(false) }
     LaunchedEffect(benchRunning) { AppState.benchRunning.value = benchRunning }
@@ -1198,7 +1233,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         style = MaterialTheme.typography.titleMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Models.ALL.forEach { spec ->
+                        Models.BASE_MODELS.forEach { spec ->
                             FilterChip(
                                 selected = selectedModel.id == spec.id,
                                 onClick = { selectedModel = spec },
@@ -1253,6 +1288,43 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         style = MaterialTheme.typography.bodySmall)
                     if (remoteMode) {
                         RemoteActiveStatusText(remoteActive, remoteTesting)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Mantieni i cori (sperimentale)",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Bold)
+                            Text(
+                                "Seconda passata facoltativa: mixer Base / " +
+                                    "Voce principale / Cori e preset Base + cori " +
+                                    "per cantare sopra le armonie. Non separa " +
+                                    "cantante 1 da cantante 2: artefatti " +
+                                    "possibili, soprattutto nei duetti. " +
+                                    "Richiede il modello Cori (~53 MB) e " +
+                                    "circa il doppio del tempo.",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Switch(checked = keepChoirs, onCheckedChange = {
+                            keepChoirs = it
+                            AppState.addLog(
+                                "Mantieni i cori: " +
+                                    if (it) "attivo (sperimentale)" else "spento")
+                        })
+                    }
+                    if (keepChoirs && !remoteMode &&
+                        !Models.isDownloaded(ctx, Models.CORI)) {
+                        Text("⚠️ Modello Cori non scaricato: scaricalo in " +
+                            "Motore/Server prima di separare in Locale.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                    if (keepChoirs && remoteMode) {
+                        Text("Sul server serve VoceLibera Server aggiornato " +
+                            "(notebook) o VoceLibera 2.4.0 sul telefono " +
+                            "server: se il server scelto non supporta i " +
+                            "cori, te lo dico prima di inviare il file.",
+                            style = MaterialTheme.typography.bodySmall)
                     }
                     OutlinedButton(onClick = { section = "motore" }) {
                         SingleLineLabel("Gestisci in Motore/Server")
@@ -1322,7 +1394,9 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         Button(
                             enabled = info != null && songUri != null && !running &&
                                 if (remoteMode) remoteReady
-                                else Models.isDownloaded(ctx, selectedModel),
+                                else Models.isDownloaded(ctx, selectedModel) &&
+                                    (!keepChoirs ||
+                                        Models.isDownloaded(ctx, Models.CORI)),
                             onClick = {
                                 if (remoteMode) {
                                     // Consenso privacy a OGNI invio remoto.
@@ -1333,7 +1407,9 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                     }
                                     MixerHub.stop(ctx)
                                     SeparationService.start(
-                                        ctx, songUri!!, info!!.title, selectedModel.id)
+                                        ctx, songUri!!, info!!.title,
+                                        selectedModel.id,
+                                        keepChoirs = keepChoirs)
                                 }
                             },
                         ) {
@@ -1389,7 +1465,10 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("La canzone \"${songInfo!!.title}\" lascerà " +
                                 "questo telefono per la separazione " +
-                                "(modello ${selectedModel.label}). " +
+                                "(modello ${selectedModel.label}" +
+                                (if (keepChoirs)
+                                    " + Mantieni i cori sperimentale" else "") +
+                                "). " +
                                 when {
                                     consentPrimary != null &&
                                         consentBackup != null ->
@@ -1411,7 +1490,10 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             RemoteActiveStatusText(remoteActive, remoteTesting)
                             Text("Chi gestisce quei server può vedere il file: " +
                                 "usalo solo se è tuo o di fiducia. A fine " +
-                                "lavoro l'app scarica base e voce e chiede " +
+                                "lavoro l'app scarica base e voce" +
+                                (if (keepChoirs)
+                                    ", voce principale e cori" else "") +
+                                " e chiede " +
                                 "al server di cancellare il job.",
                                 style = MaterialTheme.typography.bodySmall)
                             if (consentPrimary != null) {
@@ -1442,7 +1524,8 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                 "\"${songInfo!!.title}\"")
                             SeparationService.start(
                                 ctx, songUri!!, songInfo!!.title,
-                                selectedModel.id, remote = true)
+                                selectedModel.id, remote = true,
+                                keepChoirs = keepChoirs)
                         }) { Text("Invia e separa") }
                     },
                     dismissButton = {
@@ -1679,7 +1762,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         style = MaterialTheme.typography.titleMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Models.ALL.forEach { spec ->
+                        Models.BASE_MODELS.forEach { spec ->
                             FilterChip(
                                 selected = selectedModel.id == spec.id,
                                 onClick = { selectedModel = spec },
@@ -1795,6 +1878,73 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             Icon(Icons.Filled.CloudDownload, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Scarica modello (${selectedModel.sizeMb})")
+                        }
+                    }
+                }
+            }
+
+            // Modello Cori (v2.4.0): seconda passata facoltativa,
+            // scaricato separatamente con SHA-256 come gli altri.
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Modello Cori · Mantieni i cori (sperimentale)",
+                        style = MaterialTheme.typography.titleMedium)
+                    Text(Models.CORI.description +
+                        " Modello karaoke UVR_MDXNET_KARA_2 di Ultimate " +
+                        "Vocal Remover, scaricato dal repository pubblico " +
+                        "dei modelli UVR e verificato SHA-256; non è " +
+                        "nell'APK. Attivalo in Separa solo quando serve.",
+                        style = MaterialTheme.typography.bodySmall)
+                    val coriDownloaded = remember(modelTick) {
+                        Models.isDownloaded(ctx, Models.CORI)
+                    }
+                    val coriProgress = downloadProgress[Models.CORI.id]
+                    when {
+                        coriProgress != null -> {
+                            ExpressiveProgress(coriProgress,
+                                "Scarico il modello Cori… poi funzionerà offline.")
+                            OutlinedButton(
+                                onClick = { Models.downloadCancelled = true }) {
+                                Text("Annulla download")
+                            }
+                        }
+                        coriDownloaded -> Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("✅ Modello Cori pronto, tutto offline.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f))
+                            IconButton(onClick = {
+                                Models.delete(ctx, Models.CORI); modelTick++
+                                AppState.addLog("Modello Cori eliminato.")
+                            }) {
+                                Icon(Icons.Filled.Delete,
+                                    contentDescription = "Elimina modello Cori")
+                            }
+                        }
+                        else -> Button(onClick = {
+                            scope.launch {
+                                val r = Models.download(ctx, Models.CORI)
+                                modelTick++
+                                r.onSuccess {
+                                    AppState.addLog(
+                                        "Modello Cori scaricato e verificato " +
+                                            "(SHA-256 ${Models.CORI.sha256.take(12)}…).")
+                                    Toast.makeText(ctx, "Modello Cori pronto 🎤",
+                                        Toast.LENGTH_SHORT).show()
+                                }.onFailure {
+                                    AppState.addLog(
+                                        "Download modello Cori fallito: ${it.message}")
+                                    Toast.makeText(ctx,
+                                        "Download fallito: ${it.message}",
+                                        Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }) {
+                            Icon(Icons.Filled.CloudDownload, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Scarica modello Cori (${Models.CORI.sizeMb})")
                         }
                     }
                 }
@@ -2184,11 +2334,18 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
             // Dettaglio separazione (v1.8.0): tutte le azioni sulla
             // versione scelta, senza riseparare.
             libraryDetail?.let { item ->
-                fun openMixer(baseGain: Float, voiceGain: Float, play: Boolean) {
+                fun openMixer(
+                    baseGain: Float, voiceGain: Float, play: Boolean,
+                    leadGain: Float = 0f, coriGain: Float = 1f,
+                ) {
                     result = item
                     MixerHub.load(item)
                     player.baseGain.value = baseGain
                     player.voiceGain.value = voiceGain
+                    player.leadGain.value = leadGain
+                    player.coriGain.value = coriGain
+                    player.mutedStems.value = emptySet()
+                    player.soloStems.value = emptySet()
                     if (play) {
                         if (needsNotifPermission(ctx)) {
                             notifPermission.launch(
@@ -2251,6 +2408,9 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                         style = MaterialTheme.typography.bodySmall)
                                     Text("Separata il ${fmtDate(item.dir.lastModified())}",
                                         style = MaterialTheme.typography.bodySmall)
+                                    if (item.hasChoirs) Text(
+                                        "Mantieni i cori: Base / Voce principale / Cori",
+                                        style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                             Button(onClick = { openMixer(1f, 0.25f, false) },
@@ -2258,13 +2418,30 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                 Text("Apri mixer / rifai il mix")
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { openMixer(1f, 0f, true) },
-                                    modifier = Modifier.weight(1f)) {
+                                OutlinedButton(onClick = {
+                                    openMixer(1f, 0f, true, 0f, 0f)
+                                }, modifier = Modifier.weight(1f)) {
                                     Text("▶ Solo base")
                                 }
-                                OutlinedButton(onClick = { openMixer(0f, 1f, true) },
-                                    modifier = Modifier.weight(1f)) {
-                                    Text("▶ Solo voce")
+                                OutlinedButton(onClick = {
+                                    openMixer(0f, 1f, true, 1f, 0f)
+                                }, modifier = Modifier.weight(1f)) {
+                                    Text(if (item.hasChoirs)
+                                        "▶ Solo principale" else "▶ Solo voce")
+                                }
+                            }
+                            if (item.hasChoirs) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = {
+                                        openMixer(1f, 0f, true, 0f, 1f)
+                                    }, modifier = Modifier.weight(1f)) {
+                                        Text("▶ Base + cori")
+                                    }
+                                    OutlinedButton(onClick = {
+                                        openMixer(0f, 0f, true, 0f, 1f)
+                                    }, modifier = Modifier.weight(1f)) {
+                                        Text("▶ Solo cori")
+                                    }
                                 }
                             }
                             Text("Esporta in Download/VoceLibera (WAV con metadati)",
@@ -2283,6 +2460,28 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                     }
                                 }, modifier = Modifier.weight(1f)) { Text("Mix") }
                             }
+                            if (item.hasChoirs) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = {
+                                        exportStem(item.leadWav!!, "voce principale")
+                                    }, modifier = Modifier.weight(1f)) {
+                                        Text("Principale")
+                                    }
+                                    OutlinedButton(onClick = {
+                                        exportStem(item.coriWav!!, "cori")
+                                    }, modifier = Modifier.weight(1f)) { Text("Cori") }
+                                    OutlinedButton(onClick = {
+                                        scope.launch {
+                                            val mix = withContext(Dispatchers.IO) {
+                                                exportMixWav(item, 1f, 0f, 0f, 1f)
+                                            }
+                                            exportStem(mix, "base+cori")
+                                        }
+                                    }, modifier = Modifier.weight(1f)) {
+                                        Text("Base+cori")
+                                    }
+                                }
+                            }
                             Text("Condividi", style = MaterialTheme.typography.titleSmall)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { shareStem(item.baseWav, "base") },
@@ -2298,12 +2497,24 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                     }
                                 }, modifier = Modifier.weight(1f)) { Text("Mix") }
                             }
+                            if (item.hasChoirs) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = {
+                                        shareStem(item.leadWav!!, "voce principale")
+                                    }, modifier = Modifier.weight(1f)) {
+                                        Text("Principale")
+                                    }
+                                    OutlinedButton(onClick = {
+                                        shareStem(item.coriWav!!, "cori")
+                                    }, modifier = Modifier.weight(1f)) { Text("Cori") }
+                                }
+                            }
                             Text("Invia alle app della suite",
                                 style = MaterialTheme.typography.titleSmall)
                             OutlinedButton(onClick = {
                                 libraryDetail = null; libraryHandoff = item
                             }, modifier = Modifier.fillMaxWidth()) {
-                                Text("Modifica in AudioLibera (base o voce)")
+                                Text(if (item.hasChoirs) "Modifica in AudioLibera (base, voce, principale o cori)" else "Modifica in AudioLibera (base o voce)")
                             }
                             OutlinedButton(onClick = {
                                 libraryDetail = null
@@ -2420,7 +2631,32 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                     shape = RoundedCornerShape(32.dp),
                     onDismissRequest = { libraryHandoff = null },
                     title = { Text("Modifica in AudioLibera") },
-                    text = { Text("Cosa vuoi aprire nell'editor per \"${item.title}\"?") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Cosa vuoi aprire nell'editor per \"${item.title}\"?")
+                            if (item.hasChoirs) {
+                                OutlinedButton(onClick = {
+                                    libraryHandoff = null
+                                    launchSuiteHandoff(ctx, scope, item.leadWav!!,
+                                        "${item.title} - voce principale",
+                                        PKG_AUDIOLIBERA, "AudioLibera",
+                                        item.meta, "voce principale",
+                                        item.coverFile) { f, t ->
+                                        missingAppDialog = Triple(f, t, "AudioLibera")
+                                    }
+                                }) { Text("Voce principale") }
+                                OutlinedButton(onClick = {
+                                    libraryHandoff = null
+                                    launchSuiteHandoff(ctx, scope, item.coriWav!!,
+                                        "${item.title} - cori",
+                                        PKG_AUDIOLIBERA, "AudioLibera",
+                                        item.meta, "cori", item.coverFile) { f, t ->
+                                        missingAppDialog = Triple(f, t, "AudioLibera")
+                                    }
+                                }) { Text("Cori") }
+                            }
+                        }
+                    },
                     confirmButton = {
                         TextButton(onClick = {
                             libraryHandoff = null
@@ -2511,6 +2747,34 @@ private fun StepperRow(label: String, valueText: String,
     }
 }
 
+
+/** Controllo stem mixer: volume + mute/solo, etichette intere. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StemControl(
+    label: String,
+    gain: Float,
+    muted: Boolean,
+    solo: Boolean,
+    onGain: (Float) -> Unit,
+    onMute: () -> Unit,
+    onSolo: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("$label ${(gain * 100).toInt()}%",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f))
+            FilterChip(selected = muted, onClick = onMute,
+                label = { SingleLineLabel("Mute") })
+            Spacer(Modifier.width(6.dp))
+            FilterChip(selected = solo, onClick = onSolo,
+                label = { SingleLineLabel("Solo") })
+        }
+        Slider(value = gain, onValueChange = onGain, valueRange = 0f..1f)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MixerCard(
@@ -2526,11 +2790,23 @@ private fun MixerCard(
     val duration by player.durationMs.collectAsState()
     val voiceGain by player.voiceGain.collectAsState()
     val baseGain by player.baseGain.collectAsState()
+    val leadGain by player.leadGain.collectAsState()
+    val coriGain by player.coriGain.collectAsState()
+    val mutedStems by player.mutedStems.collectAsState()
+    val soloStems by player.soloStems.collectAsState()
     val loopA by player.loopA.collectAsState()
     val loopB by player.loopB.collectAsState()
     val semitones by player.semitones.collectAsState()
     val tempoPct by player.tempoPercent.collectAsState()
     val playerError by player.error.collectAsState()
+    val effGains = ChoirLogic.Gains(baseGain, voiceGain, leadGain, coriGain)
+    fun eff(stem: ChoirLogic.Stem) =
+        ChoirLogic.effectiveGain(stem, effGains, mutedStems, soloStems)
+    fun currentMix(): File = exportMixWav(
+        result,
+        eff(ChoirLogic.Stem.BASE),
+        if (result.hasChoirs) 0f else eff(ChoirLogic.Stem.VOCE),
+        eff(ChoirLogic.Stem.LEAD), eff(ChoirLogic.Stem.CORI))
     // Tonalità/tempo ricordati per questo brano.
     LaunchedEffect(result.dir.absolutePath) {
         val (st, tp) = PitchTempoPrefs.get(ctx, result.dir.name)
@@ -2632,35 +2908,76 @@ private fun MixerCard(
                 valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
             )
 
-            // Preset karaoke
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = voiceGain == 0f && baseGain == 1f,
-                    onClick = { player.voiceGain.value = 0f; player.baseGain.value = 1f },
-                    label = { SingleLineLabel("🎤 Karaoke") })
-                FilterChip(
-                    selected = voiceGain == 0.25f && baseGain == 1f,
-                    onClick = { player.voiceGain.value = 0.25f; player.baseGain.value = 1f },
-                    label = { SingleLineLabel("Voce guida") })
-                FilterChip(
-                    selected = voiceGain == 1f && baseGain == 1f,
-                    onClick = { player.voiceGain.value = 1f; player.baseGain.value = 1f },
-                    label = { SingleLineLabel("Originale") })
-                FilterChip(
-                    selected = voiceGain == 1f && baseGain == 0f,
-                    onClick = { player.voiceGain.value = 1f; player.baseGain.value = 0f },
-                    label = { SingleLineLabel("Solo voce") })
+            // Preset e stem: due tracce nei progetti vecchi, tre
+            // tracce Base / Voce principale / Cori con Mantieni i cori.
+            if (result.hasChoirs) {
+                Text("Mantieni i cori (sperimentale): canta la voce " +
+                    "principale sopra base + cori, oppure regola le tre " +
+                    "tracce. Non è cantante 1 / cantante 2.",
+                    style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChoirLogic.Preset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = baseGain == preset.gains.base &&
+                                leadGain == preset.gains.lead &&
+                                coriGain == preset.gains.cori &&
+                                mutedStems.isEmpty() && soloStems.isEmpty(),
+                            onClick = { player.applyPreset(preset) },
+                            label = { SingleLineLabel(preset.label) })
+                    }
+                }
+                StemControl("Base", baseGain,
+                    ChoirLogic.Stem.BASE in mutedStems,
+                    ChoirLogic.Stem.BASE in soloStems,
+                    { player.baseGain.value = it },
+                    { player.toggleMute(ChoirLogic.Stem.BASE) },
+                    { player.toggleSolo(ChoirLogic.Stem.BASE) })
+                StemControl("Voce principale", leadGain,
+                    ChoirLogic.Stem.LEAD in mutedStems,
+                    ChoirLogic.Stem.LEAD in soloStems,
+                    { player.leadGain.value = it },
+                    { player.toggleMute(ChoirLogic.Stem.LEAD) },
+                    { player.toggleSolo(ChoirLogic.Stem.LEAD) })
+                StemControl("Cori / seconde voci", coriGain,
+                    ChoirLogic.Stem.CORI in mutedStems,
+                    ChoirLogic.Stem.CORI in soloStems,
+                    { player.coriGain.value = it },
+                    { player.toggleMute(ChoirLogic.Stem.CORI) },
+                    { player.toggleSolo(ChoirLogic.Stem.CORI) })
+            } else {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = voiceGain == 0f && baseGain == 1f,
+                        onClick = { player.voiceGain.value = 0f; player.baseGain.value = 1f },
+                        label = { SingleLineLabel("🎤 Karaoke") })
+                    FilterChip(
+                        selected = voiceGain == 0.25f && baseGain == 1f,
+                        onClick = { player.voiceGain.value = 0.25f; player.baseGain.value = 1f },
+                        label = { SingleLineLabel("Voce guida") })
+                    FilterChip(
+                        selected = voiceGain == 1f && baseGain == 1f,
+                        onClick = { player.voiceGain.value = 1f; player.baseGain.value = 1f },
+                        label = { SingleLineLabel("Originale") })
+                    FilterChip(
+                        selected = voiceGain == 1f && baseGain == 0f,
+                        onClick = { player.voiceGain.value = 1f; player.baseGain.value = 0f },
+                        label = { SingleLineLabel("Solo voce") })
+                }
+                StemControl("Voce", voiceGain,
+                    ChoirLogic.Stem.VOCE in mutedStems,
+                    ChoirLogic.Stem.VOCE in soloStems,
+                    { player.voiceGain.value = it },
+                    { player.toggleMute(ChoirLogic.Stem.VOCE) },
+                    { player.toggleSolo(ChoirLogic.Stem.VOCE) })
+                StemControl("Base", baseGain,
+                    ChoirLogic.Stem.BASE in mutedStems,
+                    ChoirLogic.Stem.BASE in soloStems,
+                    { player.baseGain.value = it },
+                    { player.toggleMute(ChoirLogic.Stem.BASE) },
+                    { player.toggleSolo(ChoirLogic.Stem.BASE) })
             }
-
-            Text("Voce ${(voiceGain * 100).toInt()}%",
-                style = MaterialTheme.typography.bodyMedium)
-            Slider(value = voiceGain, onValueChange = { player.voiceGain.value = it },
-                valueRange = 0f..1f)
-            Text("Base ${(baseGain * 100).toInt()}%",
-                style = MaterialTheme.typography.bodyMedium)
-            Slider(value = baseGain, onValueChange = { player.baseGain.value = it },
-                valueRange = 0f..1f)
 
             // Loop A-B per esercitarsi
             Row(
@@ -2755,6 +3072,31 @@ private fun MixerCard(
                     Icon(Icons.Filled.Download, contentDescription = null)
                     Spacer(Modifier.width(6.dp)); Text("Voce")
                 }
+                if (result.hasChoirs) {
+                    OutlinedButton(onClick = {
+                        exportTagged(result.leadWav!!, "voce principale")
+                    }) {
+                        Icon(Icons.Filled.Download, contentDescription = null)
+                        Spacer(Modifier.width(6.dp)); Text("Voce principale")
+                    }
+                    OutlinedButton(onClick = {
+                        exportTagged(result.coriWav!!, "cori")
+                    }) {
+                        Icon(Icons.Filled.Download, contentDescription = null)
+                        Spacer(Modifier.width(6.dp)); Text("Cori")
+                    }
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            val mix = withContext(Dispatchers.IO) {
+                                exportMixWav(result, 1f, 0f, 0f, 1f)
+                            }
+                            exportTagged(mix, "base+cori")
+                        }
+                    }) {
+                        Icon(Icons.Filled.Download, contentDescription = null)
+                        Spacer(Modifier.width(6.dp)); Text("Base + cori")
+                    }
+                }
                 OutlinedButton(onClick = {
                     scope.launch {
                         val mix = withContext(Dispatchers.IO) {
@@ -2776,6 +3118,20 @@ private fun MixerCard(
                 OutlinedButton(onClick = { shareTagged(result.voceWav, "voce") }) {
                     Icon(Icons.Filled.Share, contentDescription = null)
                     Spacer(Modifier.width(6.dp)); Text("Condividi voce")
+                }
+                if (result.hasChoirs) {
+                    OutlinedButton(onClick = {
+                        shareTagged(result.leadWav!!, "voce principale")
+                    }) {
+                        Icon(Icons.Filled.Share, contentDescription = null)
+                        Spacer(Modifier.width(6.dp)); Text("Condividi principale")
+                    }
+                    OutlinedButton(onClick = {
+                        shareTagged(result.coriWav!!, "cori")
+                    }) {
+                        Icon(Icons.Filled.Share, contentDescription = null)
+                        Spacer(Modifier.width(6.dp)); Text("Condividi cori")
+                    }
                 }
             }
 
@@ -2811,11 +3167,27 @@ private fun MixerCard(
                         missingAppDialog = Triple(f, t, "AudioLibera")
                     }
                 }) { Text("Voce") }
+                if (result.hasChoirs) {
+                    OutlinedButton(onClick = {
+                        launchSuiteHandoff(ctx, scope, result.leadWav!!,
+                            "${result.title} - voce principale",
+                            PKG_AUDIOLIBERA, "AudioLibera",
+                            result.meta, "voce principale", result.coverFile) { f, t ->
+                            missingAppDialog = Triple(f, t, "AudioLibera")
+                        }
+                    }) { Text("Voce principale") }
+                    OutlinedButton(onClick = {
+                        launchSuiteHandoff(ctx, scope, result.coriWav!!,
+                            "${result.title} - cori",
+                            PKG_AUDIOLIBERA, "AudioLibera",
+                            result.meta, "cori", result.coverFile) { f, t ->
+                            missingAppDialog = Triple(f, t, "AudioLibera")
+                        }
+                    }) { Text("Cori") }
+                }
                 OutlinedButton(onClick = {
                     scope.launch {
-                        val mix = withContext(Dispatchers.IO) {
-                            exportMixWav(result, baseGain, voiceGain)
-                        }
+                        val mix = withContext(Dispatchers.IO) { currentMix() }
                         launchSuiteHandoff(ctx, scope, mix,
                             "${result.title} - mix karaoke",
                             PKG_AUDIOLIBERA, "AudioLibera",
@@ -2848,7 +3220,7 @@ private fun MixerCard(
                 Text("Crea video karaoke in VideoLibera")
             }
             Text(
-                "Manda base e voce guida a VideoLibera: cerca il testo " +
+                (if (result.hasChoirs) "Manda base+cori e voce principale a VideoLibera: cerca il testo " else "Manda base e voce guida a VideoLibera: cerca il testo ") +
                     "sincronizzato e crea il video karaoke.",
                 style = MaterialTheme.typography.bodySmall)
             Button(onClick = {
@@ -2862,7 +3234,7 @@ private fun MixerCard(
                 Text("Canta in KaraokeLibera (live/TV)")
             }
             Text(
-                "Manda base e voce guida a KaraokeLibera: serata live con " +
+                (if (result.hasChoirs) "Manda base+cori e voce principale a KaraokeLibera: serata live con " else "Manda base e voce guida a KaraokeLibera: serata live con ") +
                     "coda cantanti, tonalità per cantante, microfono e TV.",
                 style = MaterialTheme.typography.bodySmall)
 
