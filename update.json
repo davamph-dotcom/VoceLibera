@@ -1,0 +1,10 @@
+{
+  "package": "com.davide.vocelibera",
+  "versionCode": 20,
+  "versionName": "2.2.1",
+  "apkUrl": "https://github.com/davamph-dotcom/VoceLibera/releases/latest/download/VoceLibera.apk",
+  "sha256": "4b67d8e1bc81daaea29eebd2e3b3ccdef83466cb4d9150af0a04ac365a12732a",
+  "sizeBytes": 29732491,
+  "changelog": "Ultima Release pubblicata: v2.2.1. La versione con Aggiornamenti OTA si installa una volta a mano; le successive arriveranno da qui dopo la pubblicazione dell'asset Release.",
+  "available": true
+}
