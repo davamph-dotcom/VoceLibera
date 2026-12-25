@@ -73,7 +73,8 @@ object MixerHub {
      */
     fun load(item: SongResult) {
         result = item
-        val sameTrack = player.load(item.baseWav, item.voceWav, item.leadWav, item.coriWav)
+        val sameTrack = player.load(item.baseWav, item.voceWav, item.leadWav, item.coriWav,
+            item.instrumentStems)
         if (sameTrack) onStateChanged?.invoke()
     }
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.5.0] - 2026-12-25
+
+- Edizioni pubblica/personale (flavor): la build pubblica resta senza
+  Strumenti e con OTA GitHub normale. Il codice Strumenti (separazione
+  6 stem batteria/basso/altro/voce/chitarra/pianoforte, mixer, libreria,
+  server casa, round-trip AudioLibera) è attivo solo nella build
+  personale, perché i pesi HTDemucs di terzi hanno licenza non chiara/
+  non commerciale: pesi mai in APK/repository, scaricati separatamente
+  con verifica SHA-256, mai presentati come GPL/MIT.
+- Build personale: stessa package/firma (aggiorna sopra la pubblica
+  senza perdere libreria/modelli), marchiata PERSONALE, OTA GitHub
+  disattivato e condivisione APK disattivata per non confonderla con
+  la pubblica.
+
+
 ## [2.4.0] - 2026-12-25
 
 - Mantieni i cori (sperimentale, spento di default): seconda passata

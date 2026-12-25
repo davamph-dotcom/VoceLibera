@@ -7,7 +7,10 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.BatteryManager
 import com.davide.vocelibera.AppState
+import com.davide.vocelibera.Edition
 import com.davide.vocelibera.EnginePrefs
+import com.davide.vocelibera.audio.InstrumentEngine
+import com.davide.vocelibera.audio.InstrumentModel
 import com.davide.vocelibera.audio.MdxEngine
 import com.davide.vocelibera.audio.Models
 import com.davide.vocelibera.audio.TARGET_SR
@@ -227,7 +230,7 @@ fun androidCapabilities(ctx: Context): ServerCapabilities {
     }
     val engine = EnginePrefs.get(ctx, Models.RAPIDO.id)
     return ServerCapabilities(
-        version = "2.4.0-android",
+        version = "2.5.0-android",
         onnxruntime = true,
         providers = listOf("Android · ${engine.label}"),
         // Sul telefono decodifica MediaCodec: tutti i formati comuni.
@@ -235,6 +238,11 @@ fun androidCapabilities(ctx: Context): ServerCapabilities {
         models = models,
         maxUploadMb = 500,
         keepChoirs = true,
+        // Riserva Strumenti solo se build personale E modello già
+        // scaricato su questo telefono: niente download a sorpresa.
+        instruments = Edition.PERSONAL &&
+            InstrumentModel.isDownloaded(ctx),
+        instrumentsModelDownloaded = InstrumentModel.isDownloaded(ctx),
     )
 }
 
@@ -277,6 +285,28 @@ fun androidJobExecutor(ctx: Context): JobExecutor = JobExecutor { job, onProgres
         isCancelled = isCancelled,
     )
     val durationMs = frames * 1000 / TARGET_SR
+    if (job.instruments) {
+        if (!Edition.PERSONAL ||
+            !InstrumentModel.isDownloaded(appCtx)) {
+            throw IllegalStateException(
+                "Strumenti personale non pronto sul telefono server: " +
+                    "build personale e modello scaricato richiesti.")
+        }
+        val result = InstrumentEngine.separate(
+            rawMix = rawMix, frames = frames,
+            modelFile = InstrumentModel.file(appCtx),
+            outDir = job.dir,
+            onProgress = { p, label ->
+                onProgress(0.18f + p * 0.80f, label) },
+            isCancelled = isCancelled,
+        )
+        runCatching { rawMix.delete() }
+        runCatching { File(job.dir, "mix.raw.native").delete() }
+        return@JobExecutor JobOutcome(
+            backend = "Android · ${result.backend}",
+            durationMs = durationMs,
+        )
+    }
     val engine = EnginePrefs.get(appCtx, spec.id)
     val result = MdxEngine.separate(
         rawMix = rawMix,

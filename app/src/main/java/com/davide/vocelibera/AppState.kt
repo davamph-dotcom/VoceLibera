@@ -2,6 +2,7 @@ package com.davide.vocelibera
 
 import android.content.Context
 import com.davide.vocelibera.audio.EngineConfig
+import com.davide.vocelibera.audio.InstrumentStems
 import com.davide.vocelibera.meta.MusicMeta
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
@@ -22,9 +23,14 @@ data class SongResult(
     val durationMs: Long,
     val modelLabel: String,
     val elapsedMs: Long,
+    /** Solo build personale Strumenti: 6 stem correnti per id. */
+    val instrumentStems: Map<String, File> = emptyMap(),
 ) {
     val hasChoirs: Boolean
         get() = leadWav?.exists() == true && coriWav?.exists() == true
+    val hasInstruments: Boolean
+        get() = instrumentStems.size == InstrumentStems.ALL.size &&
+            instrumentStems.values.all { it.exists() }
 }
 
 sealed interface WorkState {

@@ -96,9 +96,27 @@ prevede cori/seconde voci e la voce principale è
 seguono il contratto dei modelli MDX-Net (44,1 kHz stereo, hop 1024,
 256 frame per blocco). Elaborazione in streaming su disco per contenere la RAM.
 
+## Edizioni pubblica / personale (v2.5.0)
+
+Il sorgente ha due flavor Gradle con stessa package e firma:
+
+- `pubblica`: edizione GPL pubblica, senza modalità Strumenti attiva,
+  OTA GitHub normale.
+- `personale`: build personale di Davide, marcata PERSONALE in app,
+  con Strumenti HTDemucs 6s (batteria/basso/altro/voce/chitarra/
+  pianoforte), OTA GitHub disattivato e condivisione APK disattivata
+  per non confonderla con la pubblica. Aggiorna sopra la pubblica
+  conservando libreria e modelli.
+
+I pesi HTDemucs hanno licenza non chiara/non commerciale: non sono
+inclusi in APK o repository, non sono presentati come GPL/MIT e nella
+build personale vengono scaricati separatamente (136 MB, SHA-256)
+solo dopo avviso in interfaccia. La Release pubblica non deve mai
+contenere la build personale né i pesi.
+
 ## Pubblicazione GitHub
 
-- Versione corrente: **2.4.0**
+- Versione corrente: **2.5.0**
 - Storico delle versioni: [CHANGELOG.md](CHANGELOG.md)
 - Licenza: [GPL-3.0](LICENSE). Chi riusa o modifica il codice deve mantenere il progetto open source secondo i termini della licenza.
 - La chiave di firma e le sue password non sono incluse: per compilare una release occorre configurare una propria firma in `keystore.properties` (file escluso da Git).

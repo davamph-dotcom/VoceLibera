@@ -20,6 +20,51 @@ invio**; di default VoceLibera resta 100% locale e offline.
   voce principale e cori/seconde voci. Non separa cantante 1 da
   cantante 2; artefatti possibili nei duetti. Client vecchi senza
   il parametro continuano a ricevere solo base/voce.
+- **Strumenti (server 1.2.0, solo personale)**: con `instruments=1`
+  (oppure `mode=instruments`) separazione HTDemucs 6s in batteria,
+  basso, altro, voce, chitarra e pianoforte, più `base` (somma dei
+  5 stem non-voce) e `voce` (= stem voce) per compatibilità.
+  Segmenti da 343980 campioni con overlap 25%, guadagno comune
+  anti-clipping a −1 dBFS (rapporti tra stem invariati), graph
+  optimization ORT disattivata, provider reale dichiarato
+  (CUDA/DirectML/CPU) con fallback dichiarato. Vedi sezione sotto:
+  i pesi **non** sono inclusi in installer/repository/APK.
+
+## Strumenti HTDemucs 6s — solo personale, pesi mai inclusi
+
+I pesi `htdemucs_6s_fp16weights.onnx` (136428532 byte) hanno licenza
+non pulita/non commerciale: sono per **uso solo personale**, non sono
+inclusi in installer, repository o APK e il server non li ridistribuisce
+mai (nessuna rotta li serve). Vengono scaricati separatamente da
+Hugging Face **solo** quando arriva un job `instruments=1` (consenso
+già dato nel client), una volta sola, in un file `.part` verificato per
+dimensione e SHA-256
+(`7ce55792e2231c93fbf92de95f5fd5b3a5e6c89f7db690dfd693e8f1dce56869`)
+prima di essere usato; download/hash falliti o annullamento rimuovono
+il `.part` e danno un errore chiaro. `GET /capabilities` dichiara
+`instruments: true` solo se il modello è presente e verificato oppure
+scaricabile on-demand (`instrumentsModel.downloadable`), insieme a
+provider previsto, catena di fallback e `graphOptimization: disabled`;
+lo stato del job dichiara provider/engine reali, eventuale fallback e
+guadagno comune applicato.
+
+- Provider: CUDA se è installato `onnxruntime-gpu`, DirectML se è
+  installato `onnxruntime-directml`, altrimenti CPU — sempre dichiarato
+  quello reale, con ripiego dichiarato sul successivo se la GPU
+  fallisce (incluso OOM GPU); OOM su CPU = errore chiaro, niente
+  risultati parziali. Il `requirements.txt` base installa la CPU.
+- `keepChoirs=1` resta invariato e si può combinare: seconda passata
+  cori sulla voce HTDemucs, risultati extra `voce_principale`/`cori`,
+  stesso guadagno comune.
+- Limiti onesti: chitarra/pianoforte sono gli stem più sperimentali
+  (possono restare quasi vuoti o contenere residui); su CPU un brano
+  richiede minuti; gli stem in RAM crescono con la durata (circa
+  130 MB per minuto di audio per i 6 stem, più copie di lavoro).
+- Variabili: `VOCELIBERA_INSTRUMENTS=0` disattiva la funzione,
+  `VOCELIBERA_INSTRUMENTS_DOWNLOAD=0` vieta il download on-demand
+  (serve allora il file già presente e verificato),
+  `VOCELIBERA_HTDEMUCS_MODEL=/percorso/file.onnx` indica un file già
+  presente da verificare e usare senza scaricarlo.
 
 ## Avvio rapido sul tuo PC (consigliato: gratis e privato)
 
@@ -114,19 +159,25 @@ Tutte le rotte tranne `/health` richiedono `Authorization: Bearer <token>`.
 | `GET /health` | vivo + versione (senza token) |
 | `GET /capabilities` | provider, ffmpeg, modelli scaricati, coda |
 | `POST /jobs?model=rapido\|hq&title=…[&keepChoirs=1]` | upload file grezzo (header `X-Filename`), risponde 202 + job |
-| `GET /jobs/{id}` | stato: queued/running/done/error/cancelled, progress, label |
+| `POST /jobs?instruments=1&title=…[&keepChoirs=1]` | Strumenti personale (anche `mode=instruments`); scarica il modello on-demand se manca |
+| `GET /jobs/{id}` | stato: queued/running/done/error/cancelled, progress, label, engine/provider/fallback/gainDb/results |
 | `POST /jobs/{id}/cancel` | annulla |
 | `GET /jobs/{id}/result/base.wav` · `voce.wav` | scarica il risultato |
 | `GET /jobs/{id}/result/voce_principale.wav` · `cori.wav` | solo job `keepChoirs=1` |
+| `GET /jobs/{id}/result/batteria.wav` · `basso.wav` · `altro.wav` · `chitarra.wav` · `pianoforte.wav` · `voce_strumenti.wav` | solo job `instruments=1` (più `base.wav`/`voce.wav` di compatibilità) |
 | `DELETE /jobs/{id}` | cancella job e file dal server |
 
 Variabili: `PORT` (8765), `HOST` (0.0.0.0), `VOCELIBERA_TOKEN`,
 `VOCELIBERA_DATA` (cartella dati/modelli), `VOCELIBERA_MAX_UPLOAD_MB`
-(500), `VOCELIBERA_JOB_TTL_S` (3600).
+(500), `VOCELIBERA_JOB_TTL_S` (3600), `VOCELIBERA_INSTRUMENTS` (1),
+`VOCELIBERA_INSTRUMENTS_DOWNLOAD` (1), `VOCELIBERA_HTDEMUCS_MODEL`
+(percorso modello Strumenti già presente, facoltativo).
 
 ## Licenze
 
 Codice del server originale. Modelli UVR MDX-Net scaricati dal
 repository pubblico dei modelli Ultimate Vocal Remover, come nell'app;
-ONNX Runtime MIT. Separare brani altrui e ridistribuire base/voce resta
-responsabilità di chi usa il server.
+ONNX Runtime MIT. I pesi HTDemucs 6s di Strumenti hanno licenza non
+pulita/non commerciale: uso solo personale, mai inclusi o ridistribuiti
+con installer/repository/APK. Separare brani altrui e ridistribuire
+base/voce/stem resta responsabilità di chi usa il server.

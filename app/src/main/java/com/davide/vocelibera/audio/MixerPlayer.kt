@@ -57,6 +57,12 @@ class MixerPlayer {
     val mutedStems = MutableStateFlow<Set<ChoirLogic.Stem>>(emptySet())
     val soloStems = MutableStateFlow<Set<ChoirLogic.Stem>>(emptySet())
     val hasChoirs = MutableStateFlow(false)
+    /** Strumenti personale: gain/mute/solo per id stem. */
+    val instrumentGains = MutableStateFlow<Map<String, Float>>(
+        InstrumentStems.ALL.associate { it.id to 1f })
+    val instrumentMuted = MutableStateFlow<Set<String>>(emptySet())
+    val instrumentSolo = MutableStateFlow<Set<String>>(emptySet())
+    val hasInstruments = MutableStateFlow(false)
     val loopA = MutableStateFlow<Long?>(null)
     val loopB = MutableStateFlow<Long?>(null)
     val semitones = MutableStateFlow(0)
@@ -67,6 +73,7 @@ class MixerPlayer {
     private var voceFile: File? = null
     private var leadFile: File? = null
     private var coriFile: File? = null
+    private var instrumentFiles: Map<String, File> = emptyMap()
     private var frames: Long = 0
     @Volatile private var seekFrame: Long = -1
     @Volatile private var currentFrame: Long = 0
@@ -102,17 +109,30 @@ class MixerPlayer {
     fun load(
         base: File, voce: File,
         lead: File? = null, cori: File? = null,
+        instruments: Map<String, File> = emptyMap(),
     ): Boolean {
+        val validInstruments = instruments.filterValues { it.exists() }
         if (baseFile?.absolutePath == base.absolutePath &&
             voceFile?.absolutePath == voce.absolutePath &&
             leadFile?.absolutePath == lead?.absolutePath &&
-            coriFile?.absolutePath == cori?.absolutePath && frames > 0) {
+            coriFile?.absolutePath == cori?.absolutePath &&
+            instrumentFiles.mapValues { it.value.absolutePath } ==
+                validInstruments.mapValues { it.value.absolutePath } &&
+            frames > 0) {
             return true
         }
         stopInternal()
         baseFile = base; voceFile = voce
         leadFile = lead?.takeIf { it.exists() }
         coriFile = cori?.takeIf { it.exists() }
+        instrumentFiles = validInstruments
+        hasInstruments.value = validInstruments.size == InstrumentStems.ALL.size
+        instrumentMuted.value = emptySet()
+        instrumentSolo.value = emptySet()
+        if (hasInstruments.value) {
+            instrumentGains.value =
+                InstrumentStems.ALL.associate { it.id to 1f }
+        }
         hasChoirs.value = leadFile != null && coriFile != null
         mutedStems.value = emptySet()
         soloStems.value = emptySet()
@@ -153,6 +173,7 @@ class MixerPlayer {
         val voce = voceFile ?: return
         val lead = leadFile
         val cori = coriFile
+        val instruments = instrumentFiles
         if (isPlaying.value) return
         error.value = null
         val gen = ++generation
@@ -192,12 +213,16 @@ class MixerPlayer {
             var rafVoce: RandomAccessFile? = null
             var rafLead: RandomAccessFile? = null
             var rafCori: RandomAccessFile? = null
+            var rafInstruments: Map<String, RandomAccessFile> = emptyMap()
             try {
                 rafBase = RandomAccessFile(base, "r")
                 rafVoce = RandomAccessFile(voce, "r")
                 rafLead = lead?.let { RandomAccessFile(it, "r") }
                 rafCori = cori?.let { RandomAccessFile(it, "r") }
-                playLoop(at, rafBase, rafVoce, rafLead, rafCori, gen, startFrame)
+                rafInstruments = instruments.mapValues {
+                    RandomAccessFile(it.value, "r") }
+                playLoop(at, rafBase, rafVoce, rafLead, rafCori,
+                    rafInstruments, gen, startFrame)
             } catch (e: Exception) {
                 if (gen == generation && isPlaying.value) {
                     val msg = "Errore riproduzione mixer: ${e.message}"
@@ -215,6 +240,7 @@ class MixerPlayer {
                 runCatching { rafVoce?.close() }
                 runCatching { rafLead?.close() }
                 runCatching { rafCori?.close() }
+                rafInstruments.values.forEach { runCatching { it.close() } }
                 runCatching { at.pause(); at.flush(); at.release() }
                 if (track === at) track = null
             }
@@ -224,6 +250,7 @@ class MixerPlayer {
     private fun CoroutineScope.playLoop(
         at: AudioTrack, rafBase: RandomAccessFile, rafVoce: RandomAccessFile,
         rafLead: RandomAccessFile?, rafCori: RandomAccessFile?,
+        rafInstruments: Map<String, RandomAccessFile>,
         gen: Int, startFrame: Long,
     ) {
         val block = 4096
@@ -295,6 +322,26 @@ class MixerPlayer {
                 ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
             val sb = shorts(bytesBase); val sv = shorts(bytesVoce)
             val sl = shorts(bytesLead); val sc = shorts(bytesCori)
+            if (rafInstruments.size == InstrumentStems.ALL.size) {
+                // Progetto Strumenti: suonano solo i 6 stem (base/voce
+                // compatibilità non vengono sommati, niente doppio).
+                val gainsI = instrumentGains.value
+                val mutedI = instrumentMuted.value
+                val soloI = instrumentSolo.value
+                mixed.fill(0f)
+                for (stem in InstrumentStems.ALL) {
+                    val g = InstrumentStems.effectiveGain(
+                        stem.id, gainsI, mutedI, soloI)
+                    if (g == 0f) continue
+                    val bytes = ByteArray(count * 4)
+                    readInto(rafInstruments[stem.id], bytes)
+                    val sbI = ByteBuffer.wrap(bytes)
+                        .order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                    for (i in 0 until count * 2)
+                        mixed[i] += sbI.get(i) * g / 32768f
+                }
+                return
+            }
             val gains = ChoirLogic.Gains(
                 baseGain.value, voiceGain.value, leadGain.value, coriGain.value)
             val muted = mutedStems.value; val solo = soloStems.value
@@ -414,6 +461,27 @@ class MixerPlayer {
         mutedStems.value = emptySet()
         soloStems.value = emptySet()
         AppState.addLog("Mixer: preset ${preset.label}")
+    }
+
+    fun setInstrumentGain(id: String, gain: Float) {
+        instrumentGains.value = instrumentGains.value +
+            (id to gain.coerceIn(0f, 2f))
+    }
+    fun toggleInstrumentMute(id: String) {
+        instrumentMuted.value =
+            if (id in instrumentMuted.value) instrumentMuted.value - id
+            else instrumentMuted.value + id
+    }
+    fun toggleInstrumentSolo(id: String) {
+        instrumentSolo.value =
+            if (id in instrumentSolo.value) instrumentSolo.value - id
+            else instrumentSolo.value + id
+    }
+    fun applyInstrumentPreset(preset: InstrumentStems.Preset) {
+        instrumentGains.value = preset.gains
+        instrumentMuted.value = emptySet()
+        instrumentSolo.value = emptySet()
+        AppState.addLog("Mixer Strumenti: preset ${preset.label}")
     }
 
     /**

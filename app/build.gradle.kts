@@ -20,10 +20,22 @@ android {
         applicationId = "com.davide.vocelibera"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "2.4.0"
+        versionCode = 25
+        versionName = "2.5.0"
         // Solo arm64: telefoni reali di Davide, APK molto più leggero (ONNX Runtime nativo).
         ndk { abiFilters += "arm64-v8a" }
+    }
+    flavorDimensions += "edition"
+    productFlavors {
+        create("pubblica") {
+            dimension = "edition"
+        }
+        create("personale") {
+            dimension = "edition"
+            // Stessa package/firma: aggiorna sopra la pubblica senza perdere
+            // libreria/modelli. OTA GitHub disattivato in questa edizione.
+            versionNameSuffix = "-personale"
+        }
     }
     signingConfigs {
         create("stable") {
@@ -47,7 +59,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true; buildConfig = false }
+    buildFeatures { compose = true }
     // Lint non disponibile offline in questo ambiente: build release senza lint vital.
     lint { checkReleaseBuilds = false; abortOnError = false }
     packaging {

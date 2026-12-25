@@ -13,6 +13,9 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.davide.vocelibera.audio.ChoirLogic
+import com.davide.vocelibera.audio.InstrumentEngine
+import com.davide.vocelibera.audio.InstrumentModel
+import com.davide.vocelibera.audio.InstrumentStems
 import com.davide.vocelibera.audio.MdxEngine
 import com.davide.vocelibera.audio.Models
 import com.davide.vocelibera.audio.TARGET_SR
@@ -57,16 +60,17 @@ class SeparationService : Service() {
                 val modelId = intent.getStringExtra(EXTRA_MODEL) ?: "rapido"
                 val remote = intent.getBooleanExtra(EXTRA_REMOTE, false)
                 val keepChoirs = intent.getBooleanExtra(EXTRA_KEEP_CHOIRS, false)
+                val instruments = intent.getBooleanExtra(EXTRA_INSTRUMENTS, false)
                 if (uri == null) { stopSelf(); return START_NOT_STICKY }
                 startForeground(NOTIF_ID, notification("Preparazione…", 0f))
-                if (remote) runRemoteSeparation(uri, title, modelId, keepChoirs)
-                else runSeparation(uri, title, modelId, keepChoirs)
+                if (remote) runRemoteSeparation(uri, title, modelId, keepChoirs, instruments)
+                else runSeparation(uri, title, modelId, keepChoirs, instruments)
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun runSeparation(uri: Uri, title: String, modelId: String, keepChoirs: Boolean = false) {
+    private fun runSeparation(uri: Uri, title: String, modelId: String, keepChoirs: Boolean = false, instruments: Boolean = false) {
         if (job?.isActive == true) return
         AppState.cancelRequested = false
         val pm = getSystemService(POWER_SERVICE) as PowerManager
@@ -84,6 +88,17 @@ class SeparationService : Service() {
                 if (!Models.isDownloaded(this@SeparationService, spec)) {
                     throw IllegalStateException("Modello ${spec.label} non scaricato.")
                 }
+                if (instruments && !Edition.PERSONAL) {
+                    throw IllegalStateException(
+                        "Strumenti è disponibile solo nella build personale.")
+                }
+                if (instruments &&
+                    !InstrumentModel.isDownloaded(this@SeparationService)) {
+                    throw IllegalStateException(
+                        "Modello Strumenti non scaricato: scaricalo in " +
+                            "Motore/Server (136 MB, licenza personale) " +
+                            "oppure disattiva Strumenti.")
+                }
                 if (keepChoirs &&
                     !Models.isDownloaded(this@SeparationService, Models.CORI)) {
                     throw IllegalStateException(
@@ -96,7 +111,8 @@ class SeparationService : Service() {
                 val outDir = File(filesDir, "separations/${stamp}_$safeTitle").apply { mkdirs() }
                 File(outDir, "titolo.txt").writeText(safeTitle)
                 File(outDir, "modello.txt").writeText(
-                    spec.label + if (keepChoirs) " + Cori" else "")
+                    if (instruments) "Strumenti personale HTDemucs 6s"
+                    else spec.label + if (keepChoirs) " + Cori" else "")
 
                 // Metadati sorgente (v1.7.0): tag del file o fallback
                 // "Artista - Titolo" dal nome; persistiti nella cartella
@@ -142,6 +158,38 @@ class SeparationService : Service() {
                                 "dim_t ${Models.CORI.dimT}, comp ${Models.CORI.compensate})"
                         else "")
 
+                if (instruments) {
+                    PerformanceMonitor.setEngine(
+                        "HTDemucs 6s CPU 2 thread, graph-opt OFF")
+                    AppState.addLog(
+                        "Strumenti personale: 6 stem, modello scaricato " +
+                            "separatamente, ${InstrumentModel.LICENSE_NOTICE}")
+                    val result = InstrumentEngine.separate(
+                        rawMix = rawMix, frames = frames,
+                        modelFile = InstrumentModel.file(this@SeparationService),
+                        outDir = outDir,
+                        onProgress = { p, label ->
+                            val overall = 0.10f + p * 0.90f
+                            AppState.work.value =
+                                WorkState.Running(overall, label)
+                            update(label, overall)
+                        },
+                        isCancelled = { AppState.cancelRequested },
+                        onBlock = { done, total, elapsed ->
+                            PerformanceMonitor.updateBlock(done, total, elapsed)
+                        },
+                    )
+                    AppState.addLog(
+                        "Strumenti completati in ${result.elapsedMs / 1000}s · " +
+                            "${result.backend} · guadagno comune " +
+                            "%.2f dB (rapporti invariati)"
+                                .format(ChoirLogic.gainDb(result.commonScale)))
+                    AppState.work.value = WorkState.Done(
+                        SongResult(outDir, displayTitle, meta, coverFile,
+                            result.baseWav, result.voceWav, null, null,
+                            durationMs, "Strumenti personale HTDemucs 6s",
+                            result.elapsedMs, result.stems))
+                } else {
                 val engine = EnginePrefs.get(this@SeparationService, spec.id)
                 PerformanceMonitor.setEngine(engine.label)
                 AppState.addLog("Motore: ${engine.label}" +
@@ -185,6 +233,7 @@ class SeparationService : Service() {
                         durationMs,
                         spec.label + if (keepChoirs) " + Cori" else "",
                         result.elapsedMs))
+                }
                 notifyDone(displayTitle)
             } catch (e: InterruptedException) {
                 AppState.addLog("Separazione annullata.")
@@ -210,7 +259,7 @@ class SeparationService : Service() {
      * cartella libreria del percorso locale (metadati inclusi).
      * Avviato solo dopo consenso esplicito in UI, a ogni invio.
      */
-    private fun runRemoteSeparation(uri: Uri, title: String, modelId: String, keepChoirs: Boolean = false) {
+    private fun runRemoteSeparation(uri: Uri, title: String, modelId: String, keepChoirs: Boolean = false, instruments: Boolean = false) {
         if (job?.isActive == true) return
         AppState.cancelRequested = false
         val pm = getSystemService(POWER_SERVICE) as PowerManager
@@ -245,6 +294,19 @@ class SeparationService : Service() {
                 AppState.addLog("Failover: $notice")
                 val chosen = selection.selected
                     ?: throw IllegalStateException(notice)
+                if (instruments && !Edition.PERSONAL) {
+                    throw IllegalStateException(
+                        "Strumenti è disponibile solo nella build personale. " +
+                            "Nessun file è stato inviato.")
+                }
+                if (instruments && chosen.capabilities?.instruments != true) {
+                    throw IllegalStateException(
+                        "Strumenti personale non supportato dal server scelto " +
+                            "(${chosen.config.displayName()}): aggiorna il " +
+                            "server di casa, usa l'altro server se lo supporta, " +
+                            "separa in Locale o disattiva Strumenti. " +
+                            "Nessun file è stato inviato.")
+                }
                 if (keepChoirs && chosen.capabilities?.keepChoirs != true) {
                     throw IllegalStateException(
                         "Mantieni i cori non supportato dal server scelto " +
@@ -275,7 +337,9 @@ class SeparationService : Service() {
                     .apply { mkdirs() }
                 File(outDir, "titolo.txt").writeText(safeTitle)
                 File(outDir, "modello.txt").writeText(
-                    "${spec.label}" + (if (keepChoirs) " + Cori" else "") +
+                    (if (instruments) "Strumenti personale HTDemucs 6s"
+                     else "${spec.label}" +
+                         (if (keepChoirs) " + Cori" else "")) +
                         " (remoto ${chosen.config.role.label.lowercase()})")
                 val metaWithCover = MetaReader.readFromUri(
                     this@SeparationService, uri, title)
@@ -312,7 +376,7 @@ class SeparationService : Service() {
                                 "(${chosen.config.host})… ${(p * 100).toInt()}%")
                     },
                     isCancelled = { AppState.cancelRequested },
-                    keepChoirs = keepChoirs,
+                    keepChoirs = keepChoirs, instruments = instruments,
                 )
                 AppState.addLog("Job remoto creato su ${chosen.config.role.label} " +
                     "(${chosen.config.host}): ${jobId.take(8)}…")
@@ -369,6 +433,24 @@ class SeparationService : Service() {
                         },
                         isCancelled = { AppState.cancelRequested })
                 }
+                val instrumentStems = mutableMapOf<String, File>()
+                if (instruments) {
+                    for ((index, stem) in InstrumentStems.ALL.withIndex()) {
+                        val dest = File(outDir, stem.fileName)
+                        client.downloadResult(jobId, stem.id, dest,
+                            onProgress = { p ->
+                                val baseP = 0.90f +
+                                    index * (0.10f / InstrumentStems.ALL.size)
+                                progress(baseP + p *
+                                    (0.10f / InstrumentStems.ALL.size),
+                                    "Scarico ${stem.label.lowercase()}…")
+                            },
+                            isCancelled = { AppState.cancelRequested })
+                        instrumentStems[stem.id] = dest
+                    }
+                    InstrumentStems.writeManifest(
+                        outDir, "server ${chosen.config.role.label}")
+                }
                 // Risultato sul telefono: il job sul server non serve più.
                 client.deleteJob(jobId)
                 val frames = (baseWav.length() - 44) / 4
@@ -381,10 +463,13 @@ class SeparationService : Service() {
                 AppState.work.value = WorkState.Done(
                     SongResult(outDir, displayTitle, meta, coverFile,
                         baseWav, voceWav, leadWav, coriWav, durationMs,
-                        "${spec.label}" +
-                            (if (keepChoirs) " + Cori" else "") +
+                        (if (instruments)
+                            "Strumenti personale HTDemucs 6s"
+                         else "${spec.label}" +
+                            (if (keepChoirs) " + Cori" else "")) +
                             " (remoto " +
-                            "${chosen.config.role.label.lowercase()})", elapsed))
+                            "${chosen.config.role.label.lowercase()})",
+                        elapsed, instrumentStems))
                 notifyDone(displayTitle)
             } catch (e: InterruptedException) {
                 jobId?.let { client?.cancelJob(it) }
@@ -458,9 +543,11 @@ class SeparationService : Service() {
         const val EXTRA_MODEL = "model"
         const val EXTRA_REMOTE = "remote"
         const val EXTRA_KEEP_CHOIRS = "keepChoirs"
+        const val EXTRA_INSTRUMENTS = "instruments"
 
         fun start(ctx: Context, uri: Uri, title: String, modelId: String,
-                  remote: Boolean = false, keepChoirs: Boolean = false) {
+                  remote: Boolean = false, keepChoirs: Boolean = false,
+                  instruments: Boolean = false) {
             val intent = Intent(ctx, SeparationService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_URI, uri.toString())
@@ -468,6 +555,7 @@ class SeparationService : Service() {
                 putExtra(EXTRA_MODEL, modelId)
                 putExtra(EXTRA_REMOTE, remote)
                 putExtra(EXTRA_KEEP_CHOIRS, keepChoirs)
+                putExtra(EXTRA_INSTRUMENTS, instruments)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(intent)
             else ctx.startService(intent)

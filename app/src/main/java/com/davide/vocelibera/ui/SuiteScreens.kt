@@ -1,5 +1,7 @@
 package com.davide.vocelibera.ui
 
+import com.davide.vocelibera.Edition
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -209,7 +211,8 @@ fun AppearanceScreen(
         }
         SuiteAppsCard(onMessage)
         SuiteUpdateCard(onMessage)
-        ShareAppCard(onMessage)
+        // Build personale: niente condivisione APK come pubblica.
+        if (!Edition.PERSONAL) ShareAppCard(onMessage)
         InfoCard()
         LogCard(onMessage)
         Spacer(Modifier.height(8.dp))
@@ -340,7 +343,18 @@ private fun InfoCard() {
                 "KUIELab) scaricati dal repository pubblico dei modelli UVR " +
                 "e verificati SHA-256; Ultimate Vocal Remover è distribuito " +
                 "con licenza MIT, i modelli non viaggiano con l'APK. Gli sfondi " +
-                "Tech e Stile PS2 nerd sono disegni originali, nessun asset Sony.",
+                "Tech e Stile PS2 nerd sono disegni originali, nessun asset Sony." +
+                if (Edition.PERSONAL)
+                    "\n• BUILD PERSONALE Strumenti: HTDemucs 6s separa " +
+                        "batteria/basso/altro/voce/chitarra/pianoforte. " +
+                        "Pesi di terzi con licenza non chiara/non " +
+                        "commerciale (ricerca/uso personale), NON " +
+                        "GPL/MIT, scaricati separatamente (136 MB, " +
+                        "SHA-256) e mai inclusi in APK/repo: non " +
+                        "ridistribuire build o modello. OTA GitHub " +
+                        "disattivato. Sul telefono lento/pesante in RAM; " +
+                        "stem deboli possono avere artefatti."
+                else "",
             style = MaterialTheme.typography.bodyMedium,
         )
     }

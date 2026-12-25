@@ -116,6 +116,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.davide.vocelibera.AppState
+import com.davide.vocelibera.Edition
 import com.davide.vocelibera.MixerHub
 import com.davide.vocelibera.EnginePrefs
 import com.davide.vocelibera.audio.MdxEngine
@@ -126,6 +127,8 @@ import com.davide.vocelibera.SongResult
 import com.davide.vocelibera.WorkState
 import com.davide.vocelibera.audio.AudioInfo
 import com.davide.vocelibera.audio.ChoirLogic
+import com.davide.vocelibera.audio.InstrumentModel
+import com.davide.vocelibera.audio.InstrumentStems
 import com.davide.vocelibera.PitchTempoPrefs
 import com.davide.vocelibera.audio.MixerPlayer
 import com.davide.vocelibera.audio.Models
@@ -399,7 +402,9 @@ private fun scanLibrary(ctx: Context): List<SongResult> {
             base, voce,
             lead.takeIf { it.exists() && cori.exists() },
             cori.takeIf { it.exists() && lead.exists() },
-            frames * 1000 / 44100, model, 0)
+            frames * 1000 / 44100, model, 0,
+            if (Edition.PERSONAL) InstrumentStems.filesIn(dir)
+            else emptyMap())
     }?.sortedByDescending { it.dir.lastModified() } ?: emptyList()
     if (migrated > 0) AppState.addLog(
         "Libreria: metadati creati per $migrated separazioni esistenti (da titolo)")
@@ -557,6 +562,9 @@ private fun launchSuiteHandoff(
     meta: MusicMeta? = null,
     suffix: String = "",
     coverFile: File? = null,
+    stemId: String? = null,
+    stemLabel: String? = null,
+    projectToken: String? = null,
     onMissing: (File, String) -> Unit,
 ) {
     scope.launch {
@@ -565,7 +573,7 @@ private fun launchSuiteHandoff(
             else prepareHandoffFile(ctx, src, title)
         }
         val sent = sendToSuiteApp(ctx, file, title, targetPkg, targetName,
-            meta, coverFile)
+            meta, coverFile, stemId, stemLabel, projectToken)
         if (!sent) onMissing(file, title)
     }
 }
@@ -683,6 +691,84 @@ private fun exportMixWav(
                 }
                 os.write(outBuf.array(), 0, outBuf.position())
                 pos2 += count
+            }
+        }
+    } finally {
+        rafs.forEach { runCatching { it.close() } }
+    }
+    return out
+}
+
+/** Export mix Strumenti con gain/mute/solo correnti, anti-clipping. */
+private fun exportInstrumentMixWav(
+    result: SongResult, gains: Map<String, Float>,
+    muted: Set<String>, solo: Set<String>,
+): File {
+    val out = File(result.dir, "mix_strumenti.wav")
+    val frames = (result.baseWav.length() - 44) / 4
+    val tracks = InstrumentStems.ALL.mapNotNull { stem ->
+        val file = result.instrumentStems[stem.id] ?: return@mapNotNull null
+        val gain = InstrumentStems.effectiveGain(stem.id, gains, muted, solo)
+        if (gain == 0f) null else file to gain
+    }.ifEmpty { listOf(result.baseWav to 0f) }
+    fun readBlock(raf: RandomAccessFile, pos: Long, count: Int): ShortArray {
+        val bytes = ByteArray(count * 4)
+        raf.seek(44 + pos * 4)
+        var got = 0
+        while (got < count * 4) {
+            val r = raf.read(bytes, got, count * 4 - got)
+            if (r < 0) break
+            got += r
+        }
+        val sb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            .asShortBuffer()
+        return ShortArray(count * 2) { sb.get(it) }
+    }
+    val rafs = tracks.map { RandomAccessFile(it.first, "r") }
+    try {
+        var peak = 0f
+        var pos = 0L
+        while (pos < frames) {
+            val count = min(8192L, frames - pos).toInt()
+            val blocks = rafs.map { readBlock(it, pos, count) }
+            for (i in 0 until count * 2) {
+                var v = 0f
+                for (k in blocks.indices) v += blocks[k][i] * tracks[k].second
+                peak = maxOf(peak, kotlin.math.abs(v))
+            }
+            pos += count
+        }
+        val safe = if (peak > 32767f * 0.891f)
+            (32767f * 0.891f) / peak else 1f
+        if (safe < 1f) AppState.addLog(
+            "Export mix Strumenti: sicurezza %.2f dB"
+                .format(ChoirLogic.gainDb(safe)))
+        out.outputStream().buffered().use { os ->
+            val dataBytes = frames * 4
+            os.write(ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+                .apply {
+                    put("RIFF".toByteArray()); putInt((36 + dataBytes).toInt())
+                    put("WAVE".toByteArray()); put("fmt ".toByteArray())
+                    putInt(16); putShort(1); putShort(2)
+                    putInt(44100); putInt(44100 * 4); putShort(4); putShort(16)
+                    put("data".toByteArray()); putInt(dataBytes.toInt())
+                }.array())
+            pos = 0L
+            val buf = ByteBuffer.allocate(8192 * 4)
+                .order(ByteOrder.LITTLE_ENDIAN)
+            while (pos < frames) {
+                val count = min(8192L, frames - pos).toInt()
+                val blocks = rafs.map { readBlock(it, pos, count) }
+                buf.clear()
+                for (i in 0 until count * 2) {
+                    var v = 0f
+                    for (k in blocks.indices)
+                        v += blocks[k][i] * tracks[k].second
+                    buf.putShort((v * safe).roundToInt()
+                        .coerceIn(-32768, 32767).toShort())
+                }
+                os.write(buf.array(), 0, buf.position())
+                pos += count
             }
         }
     } finally {
@@ -903,6 +989,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
     // "Mantieni i cori" sperimentale: spento di default, scelta ricordata
     // solo nella sessione/schermata (rememberSaveable), mai imposto.
     var keepChoirs by rememberSaveable { mutableStateOf(false) }
+    var instruments by rememberSaveable { mutableStateOf(false) }
     var modelTick by remember { mutableStateOf(0) } // per rileggere stato download
     var benchRunning by remember { mutableStateOf(false) }
     LaunchedEffect(benchRunning) { AppState.benchRunning.value = benchRunning }
@@ -1181,8 +1268,14 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text("VoceLibera", style = MaterialTheme.typography.headlineMedium, maxLines = 1, softWrap = false)
-                    Text("Voce e base separate sul telefono · offline · senza account",
-                        style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        if (Edition.PERSONAL)
+                            "PERSONALE · Strumenti attivo · OTA pubblico " +
+                                "disattivato per non perdere Strumenti"
+                        else "Voce e base separate sul telefono · offline · senza account",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = if (Edition.PERSONAL)
+                            FontWeight.Bold else FontWeight.Normal)
                 }
             }
             // Chip categoria: FlowRow, vanno a capo interi con carattere
@@ -1307,6 +1400,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         Spacer(Modifier.width(10.dp))
                         Switch(checked = keepChoirs, onCheckedChange = {
                             keepChoirs = it
+                            if (it) instruments = false
                             AppState.addLog(
                                 "Mantieni i cori: " +
                                     if (it) "attivo (sperimentale)" else "spento")
@@ -1325,6 +1419,48 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             "server: se il server scelto non supporta i " +
                             "cori, te lo dico prima di inviare il file.",
                             style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (Edition.PERSONAL) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Strumenti · build personale",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Separa batteria, basso, altro, voce, " +
+                                        "chitarra e pianoforte. Modello " +
+                                        "136 MB scaricato a parte. Sul " +
+                                        "telefono può richiedere molti minuti " +
+                                        "e molta RAM: Server casa consigliato. " +
+                                        "Stem deboli (es. pianoforte assente) " +
+                                        "possono contenere artefatti se alzati. " +
+                                        InstrumentModel.LICENSE_NOTICE,
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Switch(checked = instruments, onCheckedChange = {
+                                instruments = it
+                                if (it) keepChoirs = false
+                                AppState.addLog("Strumenti personale: " +
+                                    if (it) "attivo" else "spento")
+                            })
+                        }
+                        if (instruments && !remoteMode &&
+                            !InstrumentModel.isDownloaded(ctx)) {
+                            Text("⚠️ Modello Strumenti non scaricato: " +
+                                "scaricalo in Motore/Server prima di " +
+                                "separare in Locale.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error)
+                        }
+                        if (instruments && remoteMode) {
+                            Text("Sul server serve supporto Strumenti " +
+                                "personale: se il server scelto non lo " +
+                                "supporta, te lo dico prima di inviare. " +
+                                "La riserva lo supporta solo con build " +
+                                "personale e modello scaricato lì.",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                     OutlinedButton(onClick = { section = "motore" }) {
                         SingleLineLabel("Gestisci in Motore/Server")
@@ -1394,6 +1530,8 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         Button(
                             enabled = info != null && songUri != null && !running &&
                                 if (remoteMode) remoteReady
+                                else if (instruments)
+                                    InstrumentModel.isDownloaded(ctx)
                                 else Models.isDownloaded(ctx, selectedModel) &&
                                     (!keepChoirs ||
                                         Models.isDownloaded(ctx, Models.CORI)),
@@ -1409,15 +1547,27 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                     SeparationService.start(
                                         ctx, songUri!!, info!!.title,
                                         selectedModel.id,
-                                        keepChoirs = keepChoirs)
+                                        keepChoirs = keepChoirs,
+                                        instruments = instruments)
                                 }
                             },
                         ) {
-                            SingleLineLabel(if (remoteMode) "Separa sul server"
-                                else "Separa voce e base")
+                            SingleLineLabel(when {
+                                instruments && remoteMode ->
+                                    "Separa strumenti sul server"
+                                instruments -> "Separa strumenti"
+                                remoteMode -> "Separa sul server"
+                                else -> "Separa voce e base"
+                            })
                         }
                     }
-                    if (info != null && !remoteMode &&
+                    if (info != null && !remoteMode && instruments &&
+                        !InstrumentModel.isDownloaded(ctx)) {
+                        Text("Prima scarica il modello Strumenti (136 MB) " +
+                            "in Motore/Server.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (info != null && !remoteMode && !instruments &&
                         !Models.isDownloaded(ctx, selectedModel)) {
                         Text("Prima scarica il modello in Motore/Server.",
                             style = MaterialTheme.typography.bodySmall)
@@ -1468,6 +1618,8 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                 "(modello ${selectedModel.label}" +
                                 (if (keepChoirs)
                                     " + Mantieni i cori sperimentale" else "") +
+                                (if (instruments)
+                                    " + Strumenti personale 6 stem" else "") +
                                 "). " +
                                 when {
                                     consentPrimary != null &&
@@ -1493,6 +1645,8 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                 "lavoro l'app scarica base e voce" +
                                 (if (keepChoirs)
                                     ", voce principale e cori" else "") +
+                                (if (instruments)
+                                    " e i 6 stem strumenti" else "") +
                                 " e chiede " +
                                 "al server di cancellare il job.",
                                 style = MaterialTheme.typography.bodySmall)
@@ -1525,7 +1679,8 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             SeparationService.start(
                                 ctx, songUri!!, songInfo!!.title,
                                 selectedModel.id, remote = true,
-                                keepChoirs = keepChoirs)
+                                keepChoirs = keepChoirs,
+                                instruments = instruments)
                         }) { Text("Invia e separa") }
                     },
                     dismissButton = {
@@ -1945,6 +2100,86 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             Icon(Icons.Filled.CloudDownload, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Scarica modello Cori (${Models.CORI.sizeMb})")
+                        }
+                    }
+                }
+            }
+
+            if (Edition.PERSONAL) {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Modello Strumenti · build personale",
+                            style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "HTDemucs 6s: batteria, basso, altro, voce, " +
+                                "chitarra, pianoforte. Download separato " +
+                                "136 MB, verificato SHA-256, mai incluso " +
+                                "nell'APK. Sul telefono separazione lenta " +
+                                "e pesante in RAM (2 thread, ottimizzazione " +
+                                "grafo disattivata per evitare OOM): " +
+                                "Server casa consigliato. " +
+                                InstrumentModel.LICENSE_NOTICE,
+                            style = MaterialTheme.typography.bodySmall)
+                        val instDownloaded = remember(modelTick) {
+                            InstrumentModel.isDownloaded(ctx)
+                        }
+                        val instProgress =
+                            downloadProgress[InstrumentModel.ID]
+                        when {
+                            instProgress != null -> {
+                                ExpressiveProgress(instProgress,
+                                    "Scarico il modello Strumenti…")
+                                OutlinedButton(onClick = {
+                                    Models.downloadCancelled = true
+                                }) { Text("Annulla download") }
+                            }
+                            instDownloaded -> Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(8.dp)) {
+                                Text("✅ Modello Strumenti pronto, offline.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f))
+                                IconButton(onClick = {
+                                    InstrumentModel.delete(ctx); modelTick++
+                                    AppState.addLog(
+                                        "Modello Strumenti eliminato.")
+                                }) {
+                                    Icon(Icons.Filled.Delete,
+                                        contentDescription =
+                                            "Elimina modello Strumenti")
+                                }
+                            }
+                            else -> Button(onClick = {
+                                scope.launch {
+                                    AppState.addLog(
+                                        "Download modello Strumenti personale: " +
+                                            InstrumentModel.LICENSE_NOTICE)
+                                    val r = InstrumentModel.download(ctx)
+                                    modelTick++
+                                    r.onSuccess {
+                                        AppState.addLog(
+                                            "Modello Strumenti scaricato e " +
+                                                "verificato SHA-256.")
+                                        Toast.makeText(ctx,
+                                            "Modello Strumenti pronto",
+                                            Toast.LENGTH_SHORT).show()
+                                    }.onFailure {
+                                        AppState.addLog(
+                                            "Download Strumenti fallito: " +
+                                                it.message)
+                                        Toast.makeText(ctx,
+                                            "Download fallito: ${it.message}",
+                                            Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }) {
+                                Icon(Icons.Filled.CloudDownload,
+                                    contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Scarica modello Strumenti (136 MB)")
+                            }
                         }
                     }
                 }
@@ -2411,6 +2646,10 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                     if (item.hasChoirs) Text(
                                         "Mantieni i cori: Base / Voce principale / Cori",
                                         style = MaterialTheme.typography.bodySmall)
+                                    if (item.hasInstruments) Text(
+                                        "Strumenti personale: batteria, basso, " +
+                                            "altro, voce, chitarra, pianoforte",
+                                        style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                             Button(onClick = { openMixer(1f, 0.25f, false) },
@@ -2482,6 +2721,21 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                     }
                                 }
                             }
+                            if (item.hasInstruments) {
+                                FlowRow(
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(8.dp),
+                                    verticalArrangement =
+                                        Arrangement.spacedBy(8.dp)) {
+                                    InstrumentStems.ALL.forEach { stem ->
+                                        OutlinedButton(onClick = {
+                                            exportStem(
+                                                item.instrumentStems[stem.id]!!,
+                                                stem.label.lowercase())
+                                        }) { Text(stem.label) }
+                                    }
+                                }
+                            }
                             Text("Condividi", style = MaterialTheme.typography.titleSmall)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { shareStem(item.baseWav, "base") },
@@ -2509,12 +2763,30 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                     }, modifier = Modifier.weight(1f)) { Text("Cori") }
                                 }
                             }
+                            if (item.hasInstruments) {
+                                FlowRow(
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(8.dp),
+                                    verticalArrangement =
+                                        Arrangement.spacedBy(8.dp)) {
+                                    InstrumentStems.ALL.forEach { stem ->
+                                        OutlinedButton(onClick = {
+                                            shareStem(
+                                                item.instrumentStems[stem.id]!!,
+                                                stem.label.lowercase())
+                                        }) {
+                                            Text("Condividi " +
+                                                stem.label.lowercase())
+                                        }
+                                    }
+                                }
+                            }
                             Text("Invia alle app della suite",
                                 style = MaterialTheme.typography.titleSmall)
                             OutlinedButton(onClick = {
                                 libraryDetail = null; libraryHandoff = item
                             }, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (item.hasChoirs) "Modifica in AudioLibera (base, voce, principale o cori)" else "Modifica in AudioLibera (base o voce)")
+                                Text(when { item.hasInstruments -> "Migliora uno stem in AudioLibera"; item.hasChoirs -> "Modifica in AudioLibera (base, voce, principale o cori)"; else -> "Modifica in AudioLibera (base o voce)" })
                             }
                             OutlinedButton(onClick = {
                                 libraryDetail = null
@@ -2634,6 +2906,33 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Cosa vuoi aprire nell'editor per \"${item.title}\"?")
+                            if (item.hasInstruments) {
+                                Text("Lo stem torna in VoceLibera come " +
+                                    "nuova versione, originale preservato.",
+                                    style = MaterialTheme.typography.bodySmall)
+                                InstrumentStems.ALL.forEach { stem ->
+                                    OutlinedButton(onClick = {
+                                        libraryHandoff = null
+                                        launchSuiteHandoff(ctx, scope,
+                                            item.instrumentStems[stem.id]!!,
+                                            "${item.title} - " +
+                                                stem.label.lowercase(),
+                                            PKG_AUDIOLIBERA, "AudioLibera",
+                                            item.meta,
+                                            stem.label.lowercase(),
+                                            item.coverFile,
+                                            stemId = stem.id,
+                                            stemLabel = stem.label,
+                                            projectToken = item.dir.name)
+                                        { f, t ->
+                                            missingAppDialog =
+                                                Triple(f, t, "AudioLibera")
+                                        }
+                                    }) {
+                                        Text("Migliora ${stem.label.lowercase()}")
+                                    }
+                                }
+                            }
                             if (item.hasChoirs) {
                                 OutlinedButton(onClick = {
                                     libraryHandoff = null
@@ -2759,6 +3058,7 @@ private fun StemControl(
     onGain: (Float) -> Unit,
     onMute: () -> Unit,
     onSolo: () -> Unit,
+    maxGain: Float = 1f,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2771,7 +3071,7 @@ private fun StemControl(
             FilterChip(selected = solo, onClick = onSolo,
                 label = { SingleLineLabel("Solo") })
         }
-        Slider(value = gain, onValueChange = onGain, valueRange = 0f..1f)
+        Slider(value = gain, onValueChange = onGain, valueRange = 0f..maxGain)
     }
 }
 
@@ -2794,6 +3094,9 @@ private fun MixerCard(
     val coriGain by player.coriGain.collectAsState()
     val mutedStems by player.mutedStems.collectAsState()
     val soloStems by player.soloStems.collectAsState()
+    val instrumentGains by player.instrumentGains.collectAsState()
+    val instrumentMuted by player.instrumentMuted.collectAsState()
+    val instrumentSolo by player.instrumentSolo.collectAsState()
     val loopA by player.loopA.collectAsState()
     val loopB by player.loopB.collectAsState()
     val semitones by player.semitones.collectAsState()
@@ -2802,7 +3105,10 @@ private fun MixerCard(
     val effGains = ChoirLogic.Gains(baseGain, voiceGain, leadGain, coriGain)
     fun eff(stem: ChoirLogic.Stem) =
         ChoirLogic.effectiveGain(stem, effGains, mutedStems, soloStems)
-    fun currentMix(): File = exportMixWav(
+    fun currentMix(): File = if (result.hasInstruments)
+        exportInstrumentMixWav(result, instrumentGains,
+            instrumentMuted, instrumentSolo)
+    else exportMixWav(
         result,
         eff(ChoirLogic.Stem.BASE),
         if (result.hasChoirs) 0f else eff(ChoirLogic.Stem.VOCE),
@@ -2910,7 +3216,36 @@ private fun MixerCard(
 
             // Preset e stem: due tracce nei progetti vecchi, tre
             // tracce Base / Voce principale / Cori con Mantieni i cori.
-            if (result.hasChoirs) {
+            if (result.hasInstruments) {
+                Text("Strumenti · build personale: sei stem sincronizzati. " +
+                    "Alzare molto uno stem debole alza anche artefatti e " +
+                    "residui degli altri strumenti.",
+                    style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    InstrumentStems.PRESETS.forEach { preset ->
+                        FilterChip(
+                            selected = instrumentGains == preset.gains &&
+                                instrumentMuted.isEmpty() &&
+                                instrumentSolo.isEmpty(),
+                            onClick = { player.applyInstrumentPreset(preset) },
+                            label = { SingleLineLabel(preset.label) })
+                    }
+                }
+                InstrumentStems.ALL.forEach { stem ->
+                    val version = InstrumentStems.currentVersion(
+                        result.dir, stem)
+                    StemControl(
+                        stem.label + if (version > 1) " · v$version" else "",
+                        instrumentGains[stem.id] ?: 1f,
+                        stem.id in instrumentMuted,
+                        stem.id in instrumentSolo,
+                        { player.setInstrumentGain(stem.id, it) },
+                        { player.toggleInstrumentMute(stem.id) },
+                        { player.toggleInstrumentSolo(stem.id) },
+                        maxGain = 2f)
+                }
+            } else if (result.hasChoirs) {
                 Text("Mantieni i cori (sperimentale): canta la voce " +
                     "principale sopra base + cori, oppure regola le tre " +
                     "tracce. Non è cantante 1 / cantante 2.",
@@ -3097,11 +3432,40 @@ private fun MixerCard(
                         Spacer(Modifier.width(6.dp)); Text("Base + cori")
                     }
                 }
+                if (result.hasInstruments) {
+                    InstrumentStems.ALL.forEach { stem ->
+                        OutlinedButton(onClick = {
+                            exportTagged(
+                                result.instrumentStems[stem.id]!!,
+                                stem.label.lowercase())
+                        }) {
+                            Icon(Icons.Filled.Download,
+                                contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(stem.label)
+                        }
+                    }
+                }
+                if (result.hasInstruments) {
+                    InstrumentStems.ALL.forEach { stem ->
+                        OutlinedButton(onClick = {
+                            launchSuiteHandoff(ctx, scope,
+                                result.instrumentStems[stem.id]!!,
+                                "${result.title} - ${stem.label.lowercase()}",
+                                PKG_AUDIOLIBERA, "AudioLibera",
+                                result.meta, stem.label.lowercase(),
+                                result.coverFile,
+                                stemId = stem.id, stemLabel = stem.label,
+                                projectToken = result.dir.name) { f, t ->
+                                missingAppDialog =
+                                    Triple(f, t, "AudioLibera")
+                            }
+                        }) { Text("Migliora ${stem.label.lowercase()}") }
+                    }
+                }
                 OutlinedButton(onClick = {
                     scope.launch {
-                        val mix = withContext(Dispatchers.IO) {
-                            exportMixWav(result, baseGain, voiceGain)
-                        }
+                        val mix = withContext(Dispatchers.IO) { currentMix() }
                         exportTagged(mix, "mix karaoke")
                     }
                 }) {
@@ -3131,6 +3495,19 @@ private fun MixerCard(
                     }) {
                         Icon(Icons.Filled.Share, contentDescription = null)
                         Spacer(Modifier.width(6.dp)); Text("Condividi cori")
+                    }
+                }
+                if (result.hasInstruments) {
+                    InstrumentStems.ALL.forEach { stem ->
+                        OutlinedButton(onClick = {
+                            shareTagged(result.instrumentStems[stem.id]!!,
+                                stem.label.lowercase())
+                        }) {
+                            Icon(Icons.Filled.Share,
+                                contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Condividi ${stem.label.lowercase()}")
+                        }
                     }
                 }
             }
@@ -3184,6 +3561,23 @@ private fun MixerCard(
                             missingAppDialog = Triple(f, t, "AudioLibera")
                         }
                     }) { Text("Cori") }
+                }
+                if (result.hasInstruments) {
+                    InstrumentStems.ALL.forEach { stem ->
+                        OutlinedButton(onClick = {
+                            launchSuiteHandoff(ctx, scope,
+                                result.instrumentStems[stem.id]!!,
+                                "${result.title} - ${stem.label.lowercase()}",
+                                PKG_AUDIOLIBERA, "AudioLibera",
+                                result.meta, stem.label.lowercase(),
+                                result.coverFile,
+                                stemId = stem.id, stemLabel = stem.label,
+                                projectToken = result.dir.name) { f, t ->
+                                missingAppDialog =
+                                    Triple(f, t, "AudioLibera")
+                            }
+                        }) { Text("Migliora ${stem.label.lowercase()}") }
+                    }
                 }
                 OutlinedButton(onClick = {
                     scope.launch {

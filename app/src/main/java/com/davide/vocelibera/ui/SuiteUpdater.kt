@@ -1,5 +1,7 @@
 package com.davide.vocelibera.ui
 
+import com.davide.vocelibera.Edition
+
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -305,7 +307,14 @@ fun SuiteUpdateCardFor(
         ) {
             Text("Aggiornamenti · $appName", style = MaterialTheme.typography.titleLarge)
             Text(status, style = MaterialTheme.typography.bodyMedium)
-            Text(channelNote, style = MaterialTheme.typography.bodySmall)
+            Text(
+                if (Edition.PERSONAL)
+                    "Build PERSONALE: aggiornamenti OTA GitHub " +
+                        "disattivati. Installare una build pubblica " +
+                        "rimuoverebbe Strumenti; aggiorna solo con " +
+                        "nuove build personali di Nino."
+                else channelNote,
+                style = MaterialTheme.typography.bodySmall)
             manifest?.let { m ->
                 if (m.available && installed != null && m.versionCode > installed.longVersionCode) {
                     Text(
@@ -409,7 +418,8 @@ fun SuiteUpdateCardFor(
         }
     }
 }
-fun suiteUpdateSources(ctx: Context): List<SuiteUpdateSource> = listOf(
+fun suiteUpdateSources(ctx: Context): List<SuiteUpdateSource> =
+    if (Edition.PERSONAL) emptyList() else listOf(
     SuiteUpdateSource("GitHub VoceLibera",
         "https://raw.githubusercontent.com/davamph-dotcom/VoceLibera/main/update.json"),
 )

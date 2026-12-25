@@ -330,6 +330,9 @@ data class RemoteCapabilities(
     val maxUploadMb: Int,
     /** Server aggiornato con seconda passata cori (v2.4.0). */
     val keepChoirs: Boolean = false,
+    /** Server con Strumenti personale (solo build personale). */
+    val instruments: Boolean = false,
+    val instrumentsModelDownloaded: Boolean = false,
 ) {
     /** Motore leggibile: DirectML/CPU sul notebook, Android sul Sony. */
     val engineLabel: String get() = remoteEngineLabel(providers.firstOrNull())
@@ -342,7 +345,11 @@ data class RemoteCapabilities(
         return "Server v$version · motore $prov · " +
             (if (ffmpeg) "tutti i formati" else "solo WAV (manca ffmpeg)") +
             " · modelli: $models · coda: $running in corso, $queued in attesa" +
-            if (keepChoirs) " · Mantieni i cori: sì" else " · Mantieni i cori: no (server da aggiornare)"
+            (if (keepChoirs) " · Mantieni i cori: sì" else " · Mantieni i cori: no (server da aggiornare)") +
+            if (instruments) " · Strumenti personale: sì" +
+                if (instrumentsModelDownloaded) " (modello pronto)"
+                else " (modello da scaricare sul server)"
+            else " · Strumenti personale: no"
     }
 }
 
@@ -423,6 +430,9 @@ class RemoteClient(private val baseUrl: String, private val token: String) {
             running = queue?.optInt("running") ?: 0,
             maxUploadMb = cap.optInt("maxUploadMb", 500),
             keepChoirs = cap.optBoolean("keepChoirs", false),
+            instruments = cap.optBoolean("instruments", false),
+            instrumentsModelDownloaded =
+                cap.optBoolean("instrumentsModelDownloaded", false),
         )
     }
 
@@ -434,11 +444,12 @@ class RemoteClient(private val baseUrl: String, private val token: String) {
         ctx: Context, uri: Uri, fileName: String, title: String,
         modelId: String, sizeBytes: Long,
         onProgress: (Float) -> Unit, isCancelled: () -> Boolean,
-        keepChoirs: Boolean = false,
+        keepChoirs: Boolean = false, instruments: Boolean = false,
     ): String {
         val q = "?model=${URLEncoder.encode(modelId, "UTF-8")}" +
             "&title=${URLEncoder.encode(title, "UTF-8")}" +
-            if (keepChoirs) "&keepChoirs=1" else ""
+            (if (keepChoirs) "&keepChoirs=1" else "") +
+            if (instruments) "&instruments=1" else ""
         val c = conn("/jobs$q", "POST")
         c.doOutput = true
         c.readTimeout = 120_000

@@ -15,3 +15,10 @@ Componenti di terze parti:
 - AndroidX / Jetpack Compose (Google), licenza Apache 2.0.
 - Kotlin (JetBrains), licenza Apache 2.0.
 - ZXing (generazione/lettura QR), licenza Apache 2.0.
+
+- Solo build personale (flavor `personale`, non nella Release pubblica):
+  integrazione HTDemucs 6s. I pesi pre-addestrati HTDemucs hanno
+  licenza non chiara/non commerciale secondo la verifica del
+  2026-12-23: non sono inclusi in APK/repository, non sono coperti
+  dalla licenza del codice e vengono scaricati separatamente solo
+  per uso personale/ricerca dopo avviso in app.

@@ -52,6 +52,8 @@ data class ServerCapabilities(
     val models: Map<String, ModelCapability>,
     val maxUploadMb: Int,
     val keepChoirs: Boolean = false,
+    val instruments: Boolean = false,
+    val instrumentsModelDownloaded: Boolean = false,
 )
 
 data class JobOutcome(val backend: String, val durationMs: Long)
@@ -73,6 +75,7 @@ class ServerJob(
     val inputFile: File,
     val clientIp: String,
     val keepChoirs: Boolean = false,
+    val instruments: Boolean = false,
 ) {
     @Volatile var state: String = "queued" // queued|running|done|error|cancelled
     @Volatile var progress: Float = 0f
@@ -95,6 +98,7 @@ class ServerJob(
         append(",\"backend\":").append(jsonString(backend))
         append(",\"durationMs\":").append(durationMs)
         append(",\"keepChoirs\":").append(keepChoirs)
+        append(",\"instruments\":").append(instruments)
         append('}')
     }
 }
@@ -219,9 +223,15 @@ class HttpSeparationServer(
                     val voce = File(job.dir, "voce.wav")
                     val lead = File(job.dir, "voce_principale.wav")
                     val cori = File(job.dir, "cori.wav")
+                    val instrumentFiles = listOf(
+                        "batteria", "basso", "altro", "voce_strumenti",
+                        "chitarra", "pianoforte").map {
+                        File(job.dir, "$it.wav") }
                     if (base.length() <= 44 || voce.length() <= 44 ||
                         (job.keepChoirs &&
-                            (lead.length() <= 44 || cori.length() <= 44))) {
+                            (lead.length() <= 44 || cori.length() <= 44)) ||
+                        (job.instruments &&
+                            instrumentFiles.any { it.length() <= 44 })) {
                         throw IllegalStateException(
                             "Separazione senza risultato valido sul server.")
                     }
@@ -391,6 +401,9 @@ class HttpSeparationServer(
                     append(",\"running\":").append(runningCount()).append('}')
                     append(",\"maxUploadMb\":").append(cap.maxUploadMb)
                     append(",\"keepChoirs\":").append(cap.keepChoirs)
+                    append(",\"instruments\":").append(cap.instruments)
+                    append(",\"instrumentsModelDownloaded\":")
+                        .append(cap.instrumentsModelDownloaded)
                     append('}')
                 })
             }
@@ -402,7 +415,7 @@ class HttpSeparationServer(
                 val jobMatch = Regex("^/jobs/([0-9a-f-]+)$").matchEntire(path)
                 val cancelMatch = Regex("^/jobs/([0-9a-f-]+)/cancel$").matchEntire(path)
                 val resultMatch =
-                    Regex("^/jobs/([0-9a-f-]+)/result/(base|voce|voce_principale|cori)\\.wav$").matchEntire(path)
+                    Regex("^/jobs/([0-9a-f-]+)/result/(base|voce|voce_principale|cori|batteria|basso|altro|voce_strumenti|chitarra|pianoforte)\\.wav$").matchEntire(path)
                 when {
                     req.method == "GET" && jobMatch != null -> {
                         if (!requireAuth(req, out, clientIp)) return
@@ -473,6 +486,15 @@ class HttpSeparationServer(
             return
         }
         val keepChoirs = req.query["keepChoirs"] in setOf("1", "true")
+        val instruments = req.query["instruments"] in setOf("1", "true") ||
+            req.query["mode"] == "instruments"
+        if (instruments && !cap.instruments) {
+            sendError(out, 400,
+                "Questo server non supporta Strumenti personale: " +
+                    "serve la build personale con modello scaricato sul " +
+                    "telefono server.")
+            return
+        }
         if (keepChoirs && !cap.keepChoirs) {
             sendError(out, 400,
                 "Questo server non supporta Mantieni i cori: aggiorna VoceLibera sul telefono server.")
@@ -525,7 +547,7 @@ class HttpSeparationServer(
             return
         }
         val title = (req.query["title"] ?: "Canzone").take(120)
-        val job = ServerJob(id, modelId, title, dir, inputFile, clientIp, keepChoirs)
+        val job = ServerJob(id, modelId, title, dir, inputFile, clientIp, keepChoirs, instruments)
         jobs[id] = job
         queue.put(job)
         log("Job ${id.take(8)} in coda: \"$title\" " +

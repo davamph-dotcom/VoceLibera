@@ -116,6 +116,9 @@ fun sendToSuiteApp(
     targetName: String,
     meta: MusicMeta? = null,
     coverFile: File? = null,
+    stemId: String? = null,
+    stemLabel: String? = null,
+    projectToken: String? = null,
 ): Boolean {
     if (!isSuiteAppInstalled(ctx, targetPkg)) {
         AppState.addLog("Suite: $targetName non installata, invio diretto impossibile ($title)")
@@ -131,6 +134,12 @@ fun sendToSuiteApp(
             putExtra(Intent.EXTRA_TITLE, title)
             putExtra("com.davide.suite.ORIGIN", "VoceLibera")
             putExtra("com.davide.suite.TITLE", title)
+            stemId?.let { putExtra("com.davide.suite.STEM_ID", it) }
+            stemLabel?.let { putExtra("com.davide.suite.STEM_LABEL", it) }
+            projectToken?.let {
+                putExtra("com.davide.suite.PROJECT_TOKEN", it)
+                putExtra("com.davide.suite.RETURN_PACKAGE", ctx.packageName)
+            }
             val coverUri = putMetaExtras(ctx, meta, coverFile)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             // ClipData: rende il grant URI affidabile anche con intent
