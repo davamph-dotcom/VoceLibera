@@ -173,7 +173,7 @@ internal fun ServerCard() {
             }
 
             if (!running) {
-                Button(
+                SuiteButton(
                     onClick = { showConsent = true },
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
@@ -181,7 +181,7 @@ internal fun ServerCard() {
                     ServerButtonLabel("Avvia server su questo telefono")
                 }
             } else {
-                OutlinedButton(
+                SuiteOutlinedButton(
                     onClick = { ServerService.stop(ctx) },
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
@@ -197,7 +197,7 @@ internal fun ServerCard() {
                 val stackHeader = maxWidth < 340.dp ||
                     LocalDensity.current.fontScale > 1.2f
                 val refresh: @Composable (Modifier) -> Unit = { modifier ->
-                    TextButton(
+                    SuiteTextButton(
                         onClick = {
                             addresses = detectServerAddresses()
                             Toast.makeText(ctx,
@@ -239,7 +239,7 @@ internal fun ServerCard() {
                 addresses.forEach { addr ->
                     // Chip a tutta larghezza: URL e tipo di rete su due
                     // righe intere, mai tagliati o compressi di lato.
-                    FilterChip(
+                    SuiteFilterChip(
                         selected = selected?.ip == addr.ip,
                         onClick = { selectedIp = addr.ip },
                         modifier = Modifier.fillMaxWidth(),
@@ -310,13 +310,13 @@ internal fun ServerCard() {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedButton(
+                SuiteOutlinedButton(
                     onClick = { showToken = !showToken },
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 ) {
                     ServerButtonLabel(if (showToken) "Nascondi" else "Mostra token")
                 }
-                OutlinedButton(
+                SuiteOutlinedButton(
                     onClick = {
                         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
                             as ClipboardManager
@@ -326,7 +326,7 @@ internal fun ServerCard() {
                     },
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 ) { ServerButtonLabel("Copia") }
-                OutlinedButton(
+                SuiteOutlinedButton(
                     enabled = !running,
                     onClick = {
                         token = ServerPrefs.regenerateToken(ctx)
@@ -349,7 +349,7 @@ internal fun ServerCard() {
             // schiacciavano "Registro job" in verticale, una sillaba
             // per riga (screenshot Davide 2026-12-19).
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedButton(
+                SuiteOutlinedButton(
                     onClick = { showGuide = !showGuide },
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
@@ -361,7 +361,7 @@ internal fun ServerCard() {
                         textAlign = TextAlign.Center,
                     )
                 }
-                OutlinedButton(
+                SuiteOutlinedButton(
                     onClick = { showLog = !showLog },
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
@@ -409,7 +409,7 @@ internal fun ServerCard() {
                             fontFamily = FontFamily.Monospace)
                     }
                     Spacer(Modifier.height(4.dp))
-                    OutlinedButton(
+                    SuiteOutlinedButton(
                         onClick = {
                             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
                                 as ClipboardManager
@@ -458,7 +458,7 @@ internal fun ServerCard() {
                 }
             },
             confirmButton = {
-                Button(onClick = {
+                SuiteButton(onClick = {
                     showConsent = false
                     if (Build.VERSION.SDK_INT >= 33) {
                         notifPermission.launch(
@@ -471,7 +471,7 @@ internal fun ServerCard() {
                 }) { ServerButtonLabel("Avvia server") }
             },
             dismissButton = {
-                TextButton(onClick = { showConsent = false }) {
+                SuiteTextButton(onClick = { showConsent = false }) {
                     ServerButtonLabel("Annulla")
                 }
             },

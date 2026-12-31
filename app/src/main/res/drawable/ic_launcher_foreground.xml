@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Onda sonora che si divide: barre azzurre (base) e barre menta (voce). -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <group>
-        <path android:fillColor="#7DD3FC" android:pathData="M24,44a4,4 0,0 1,8 0v20a4,4 0,0 1,-8 0z"/>
-        <path android:fillColor="#38BDF8" android:pathData="M36,34a4,4 0,0 1,8 0v40a4,4 0,0 1,-8 0z"/>
-        <path android:fillColor="#FFFFFF" android:pathData="M48,26a4,4 0,0 1,8 0v56a4,4 0,0 1,-8 0z"/>
-        <path android:fillColor="#34D399" android:pathData="M60,34a4,4 0,0 1,8 0v40a4,4 0,0 1,-8 0z"/>
-        <path android:fillColor="#6EE7B7" android:pathData="M72,44a4,4 0,0 1,8 0v20a4,4 0,0 1,-8 0z"/>
-    </group>
-</vector>
+<!-- Primo piano adaptive icon: artwork suite approvato da Davide
+     (microfono con onda voce/base che si divide, su navy glossy), a
+     tutto campo nel layer 108dp come VideoLibera v2.4.1 /
+     KaraokeLibera v1.4.1 / AudioLibera v1.5.1. La maschera del
+     launcher ritaglia solo il fondo navy esterno: simbolo dentro la
+     safe-zone (verificato con anteprima maschere
+     tonda/squircle/quadrata). -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <bitmap
+            android:gravity="fill"
+            android:src="@drawable/ic_launcher_artwork" />
+    </item>
+</layer-list>

@@ -1,5 +1,39 @@
 # Changelog
 
+## [2.6.1] - 2026-12-31
+
+- Nuova icona launcher adattiva con l'artwork suite approvato
+  (microfono con onda voce/base che si divide, su navy glossy), a
+  tutto campo nel layer 108dp in entrambe le edizioni; maschere
+  tonda/squircle/quadrata verificate. L'artwork PNG resta fuori
+  dallo snapshot sorgente come binario: vedi ASSETS.md per percorso
+  e SHA-256.
+- Solo icona: nessuna funzione, dato o permesso cambiato; stessa
+  firma e package, aggiornamento diretto sopra la v2.6.0. Edizione
+  personale a versionCode 29, sempre sopra la pubblica 28;
+  Strumenti resta solo personale, pesi mai in APK/repository.
+
+
+## [2.6.0] - 2026-12-31
+
+- SuiteMotion: animazioni interfaccia a molla con taratura Fluido
+  predefinita (preset Morbido/Fluido/Vivace e interruttore in
+  Aspetto, scala animazioni di sistema rispettata, pre-riscaldamento
+  anti-laggata al primo tocco).
+- Barra delle 4 sezioni (Home/Separa/Libreria/Motore-Server) a
+  pillola che scorre e si allunga a molla; transizione al cambio
+  sezione e verso Aspetto; pressione a molla su pulsanti, chip,
+  icone, dialoghi e ingranaggio; card che si espandono a molla.
+- Sfondo Cerchi ridisegnato in Canvas (stato letto in fase di
+  disegno, niente blur a ogni frame) e in pausa automatica durante
+  separazione, download, benchmark e riproduzione. Progresso di
+  separazione, mixer, slider e transport non animati.
+- Nessuna funzione, icona o dato cambiato; stessa firma e package,
+  aggiornamento diretto. Edizione personale a versionCode 27,
+  sempre sopra la pubblica 26; Strumenti resta solo personale,
+  pesi mai in APK/repository.
+
+
 ## [2.5.0] - 2026-12-25
 
 - Edizioni pubblica/personale (flavor): la build pubblica resta senza

@@ -95,7 +95,7 @@ internal fun PerformanceCard() {
                         },
                         style = MaterialTheme.typography.bodySmall)
                 }
-                TextButton(onClick = {
+                SuiteTextButton(onClick = {
                     expanded = !expanded
                     prefs.edit().putBoolean("perf_expanded", expanded).apply()
                 }) {

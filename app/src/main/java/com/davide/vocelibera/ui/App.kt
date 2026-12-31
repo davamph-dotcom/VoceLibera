@@ -252,7 +252,7 @@ internal fun GlassCard(
     content: @Composable () -> Unit,
 ) {
     Card(
-        modifier = modifier,
+        modifier = modifier.suiteExpand(),
         shape = shape,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -486,13 +486,13 @@ private fun MetaEditDialog(
             }
         },
         confirmButton = {
-            Button(onClick = {
+            SuiteButton(onClick = {
                 onSave(MusicMeta(title.trim(), artist.trim(), album.trim(),
                     year.trim(), track.trim(), genre.trim()))
             }) { Text("Salva metadati") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Annulla") }
+            SuiteTextButton(onClick = onDismiss) { Text("Annulla") }
         },
     )
 }
@@ -823,11 +823,16 @@ fun VoceLiberaApp(incomingUri: Uri?) {
         mutableStateOf(appearancePrefs.getBoolean("animated_bg",
             legacyPrefs.getBoolean("animated_bg", true)))
     }
+    // SuiteMotion: Fluido predefinito, scelta in Aspetto (chiavi
+    // motion_enabled/motion_style nelle prefs "appearance").
+    var motionEnabled by remember { mutableStateOf(SuiteMotionPrefs.isEnabled(ctx)) }
+    var motionStyle by remember { mutableStateOf(SuiteMotionPrefs.style(ctx)) }
     var showAppearance by rememberSaveable { mutableStateOf(false) }
     var showExit by remember { mutableStateOf(false) }
     val work by AppState.work.collectAsState()
     val downloadProgress by Models.downloadProgress.collectAsState()
     val benchRunning by AppState.benchRunning.collectAsState()
+    val playerPlaying by MixerHub.player.isPlaying.collectAsState()
     val separating = work is WorkState.Running
     val downloading = downloadProgress.isNotEmpty()
     val critical = separating || downloading || benchRunning
@@ -877,7 +882,7 @@ fun VoceLiberaApp(incomingUri: Uri?) {
                     else "Vuoi chiudere l'app?")
                 },
                 confirmButton = {
-                    TextButton(onClick = {
+                    SuiteTextButton(onClick = {
                         AppState.addLog("Back: uscita confermata (critico=$critical)")
                         showExit = false
                         if (separating) SeparationService.cancel(ctx)
@@ -886,20 +891,27 @@ fun VoceLiberaApp(incomingUri: Uri?) {
                     }) { Text("Esci") }
                 },
                 dismissButton = {
-                    TextButton(onClick = {
+                    SuiteTextButton(onClick = {
                         AppState.addLog("Back: uscita annullata"); showExit = false
                     }) { Text("Annulla") }
                 },
             )
         }
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        CompositionLocalProvider(
+            LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+            LocalSuiteMotionEnabled provides
+                (motionEnabled && rememberSystemAnimationsEnabled()),
+            LocalSuiteMotionStyle provides motionStyle,
+        ) {
+        SuiteMotionWarmUp()
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val compact = maxHeight < 480.dp || maxWidth < 340.dp
             // Sfondo suite dietro, mai intercetta i tocchi; animazione in
             // pausa durante separazione/download/benchmark e in compatto,
             // per non rubare CPU/GPU al motore.
             AppBackground(background, dark,
-                animate = animatedBackground && !critical && !compact)
+                animate = animatedBackground && motionEnabled && !critical && !playerPlaying && !compact)
+            SuiteScreenTransition(screenKey = if (showAppearance) 99 else 0) {
             if (showAppearance) {
                 AppearanceScreen(
                     background = background,
@@ -923,6 +935,16 @@ fun VoceLiberaApp(incomingUri: Uri?) {
                         animatedBackground = it
                         appearancePrefs.edit().putBoolean("animated_bg", it).apply()
                     },
+                    motionEnabled = motionEnabled,
+                    onMotionEnabled = {
+                        motionEnabled = it
+                        SuiteMotionPrefs.setEnabled(ctx, it)
+                    },
+                    motionStyle = motionStyle,
+                    onMotionStyle = {
+                        motionStyle = it
+                        SuiteMotionPrefs.setStyle(ctx, it)
+                    },
                     glassIntensity = glassIntensity,
                     onGlassIntensity = {
                         glassIntensity = it
@@ -937,6 +959,7 @@ fun VoceLiberaApp(incomingUri: Uri?) {
             } else {
                 VoceLiberaContent(incomingUri)
             }
+            }
             // Ingranaggio flottante Aspetto (specifica definitiva suite):
             // QUADRATO 64dp angoli 22dp, ombra 14dp, margini 18dp/24dp +
             // insets, frosted tinta accento Monet opacità 90%, bordo accento.
@@ -947,6 +970,9 @@ fun VoceLiberaApp(incomingUri: Uri?) {
                 val accent = if (palette == AppPalette.DYNAMIC) scheme.primary else palette.seed
                 val gearSurface = lerp(accent, scheme.surfaceContainerHighest, 0.22f)
                     .copy(alpha = 0.90f)
+                val gearInteraction = remember {
+                    androidx.compose.foundation.interaction.MutableInteractionSource()
+                }
                 Surface(
                     onClick = {
                         showAppearance = true
@@ -955,7 +981,9 @@ fun VoceLiberaApp(incomingUri: Uri?) {
                     modifier = Modifier.align(Alignment.BottomEnd)
                         .padding(WindowInsets.systemBars.asPaddingValues())
                         .padding(end = 18.dp, bottom = 24.dp)
-                        .size(64.dp),
+                        .size(64.dp)
+                        .suitePressScale(gearInteraction, small = true),
+                    interactionSource = gearInteraction,
                     shape = RoundedCornerShape(22.dp),
                     color = gearSurface,
                     contentColor = if (gearSurface.luminance() > 0.45f)
@@ -1278,32 +1306,25 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             FontWeight.Bold else FontWeight.Normal)
                 }
             }
-            // Chip categoria: FlowRow, vanno a capo interi con carattere
-            // grande o mezza schermata; etichette sempre su una riga.
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
+            // SuiteMotion: barra sezioni a pillola che scorre e si
+            // allunga a molla; etichette intere, cambio sezione con
+            // aptica leggera. Stato sopra le sezioni: niente si perde.
+            val sectionItems = listOf(
                     Triple("home", "Home", Icons.Filled.Home),
                     Triple("separa", "Separa", Icons.Filled.Mic),
                     Triple("libreria", "Libreria", Icons.Filled.LibraryMusic),
                     Triple("motore", "Motore/Server", Icons.Filled.Memory),
-                ).forEach { (id, label, icon) ->
-                    FilterChip(
-                        selected = section == id,
-                        onClick = {
-                            if (section != id) {
-                                section = id
-                                AppState.addLog("Sezione: $label")
-                            }
-                        },
-                        leadingIcon = {
-                            Icon(icon, contentDescription = null,
-                                modifier = Modifier.size(18.dp))
-                        },
-                        label = { SingleLineLabel(label) },
-                    )
-                }
-            }
+                )
+            SuiteTabBar(
+                items = sectionItems,
+                selected = sectionItems.first { it.first == section },
+                label = { it.second },
+                icon = { it.third },
+                onSelect = { item ->
+                    section = item.first
+                    AppState.addLog("Sezione: ${item.second}")
+                },
+            )
         }
         Column(
             Modifier.weight(1f).fillMaxWidth()
@@ -1313,6 +1334,14 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                     bottom = insets.calculateBottomPadding() + 108.dp)),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // SuiteMotion: transizione sezione slide+fade a molla;
+            // stato sopra le sezioni invariato, niente si ferma.
+            SuiteScreenTransition(
+                screenKey = listOf("home", "separa", "libreria", "motore")
+                    .indexOf(section).coerceAtLeast(0),
+                fillSize = false,
+            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (section) {
                 "separa" -> {
             // SEPARA (v2.1.0): scelta rapida modello/motore qui, gestione
@@ -1327,7 +1356,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Models.BASE_MODELS.forEach { spec ->
-                            FilterChip(
+                            SuiteFilterChip(
                                 selected = selectedModel.id == spec.id,
                                 onClick = { selectedModel = spec },
                                 label = {
@@ -1338,7 +1367,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
+                        SuiteFilterChip(
                             selected = !remoteMode,
                             onClick = {
                                 remoteMode = false
@@ -1347,7 +1376,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             },
                             label = { SingleLineLabel("Locale · offline") },
                         )
-                        FilterChip(
+                        SuiteFilterChip(
                             selected = remoteMode,
                             onClick = {
                                 remoteMode = true
@@ -1462,7 +1491,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    OutlinedButton(onClick = { section = "motore" }) {
+                    SuiteOutlinedButton(onClick = { section = "motore" }) {
                         SingleLineLabel("Gestisci in Motore/Server")
                     }
                 }
@@ -1522,12 +1551,12 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { picker.launch(arrayOf("audio/*")) }) {
+                        SuiteOutlinedButton(onClick = { picker.launch(arrayOf("audio/*")) }) {
                             SingleLineLabel(if (info == null) "Scegli file audio" else "Cambia canzone")
                         }
                         val running = work is WorkState.Running
                         val remoteReady = remoteConfigs().any { it.configured }
-                        Button(
+                        SuiteButton(
                             enabled = info != null && songUri != null && !running &&
                                 if (remoteMode) remoteReady
                                 else if (instruments)
@@ -1583,7 +1612,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             ExpressiveProgress(w.progress, w.label)
                             Text("Puoi cambiare schermata: continua in background con notifica.",
                                 style = MaterialTheme.typography.bodySmall)
-                            OutlinedButton(onClick = { SeparationService.cancel(ctx) }) {
+                            SuiteOutlinedButton(onClick = { SeparationService.cancel(ctx) }) {
                                 Text("Annulla separazione")
                             }
                         }
@@ -1665,7 +1694,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         }
                     },
                     confirmButton = {
-                        Button(onClick = {
+                        SuiteButton(onClick = {
                             showRemoteConsent = false
                             RemotePrefs.save(ctx, remoteUrl, remoteToken)
                             RemotePrefs.saveBackup(ctx, backupUrl, backupToken)
@@ -1684,7 +1713,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         }) { Text("Invia e separa") }
                     },
                     dismissButton = {
-                        TextButton(onClick = { showRemoteConsent = false }) {
+                        SuiteTextButton(onClick = { showRemoteConsent = false }) {
                             Text("Annulla")
                         }
                     },
@@ -1716,7 +1745,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             style = MaterialTheme.typography.bodySmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
+                            SuiteButton(onClick = {
                                 proposalDismissed = true
                                 launchSuiteHandoff(ctx, scope, resForProposal.baseWav,
                                     "${resForProposal.title} - base",
@@ -1733,7 +1762,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = {
+                            SuiteOutlinedButton(onClick = {
                                 proposalDismissed = true
                                 launchSuiteHandoff(ctx, scope, resForProposal.voceWav,
                                     "${resForProposal.title} - voce",
@@ -1743,7 +1772,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                     missingAppDialog = Triple(f, t, "AudioLibera")
                                 }
                             }) { SingleLineLabel("Apri la voce in AudioLibera") }
-                            TextButton(onClick = {
+                            SuiteTextButton(onClick = {
                                 proposalDismissed = true
                                 AppState.addLog("Suite: proposta AudioLibera chiusa")
                             }) { Text("Non ora") }
@@ -1801,7 +1830,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("recenti" to "Recenti", "artista" to "Artista",
                                 "titolo" to "Titolo", "album" to "Album").forEach { (id, label) ->
-                                FilterChip(
+                                SuiteFilterChip(
                                     selected = librarySort == id,
                                     onClick = {
                                         librarySort = id
@@ -1865,7 +1894,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                             style = MaterialTheme.typography.bodySmall)
                                     }
                                     if (versions.size > 1) {
-                                        OutlinedButton(onClick = {
+                                        SuiteOutlinedButton(onClick = {
                                             expandedGroups =
                                                 if (key in expandedGroups)
                                                     expandedGroups - key
@@ -1890,13 +1919,13 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                                 fontWeight = FontWeight.Bold)
                                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Button(onClick = {
+                                                SuiteButton(onClick = {
                                                     result = item
                                                     MixerHub.load(item)
                                                     AppState.addLog(
                                                         "Libreria: apro mixer \"${item.title}\"")
                                                 }) { SingleLineLabel("Apri mixer") }
-                                                OutlinedButton(onClick = { libraryDetail = item }) {
+                                                SuiteOutlinedButton(onClick = { libraryDetail = item }) {
                                                     SingleLineLabel("Dettaglio e azioni")
                                                 }
                                             }
@@ -1918,7 +1947,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Models.BASE_MODELS.forEach { spec ->
-                            FilterChip(
+                            SuiteFilterChip(
                                 selected = selectedModel.id == spec.id,
                                 onClick = { selectedModel = spec },
                                 label = { SingleLineLabel("${spec.label} · ${spec.sizeMb}") },
@@ -1933,7 +1962,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                     when {
                         progress != null -> {
                             ExpressiveProgress(progress, "Scarico il modello… poi funzionerà offline.")
-                            OutlinedButton(onClick = { Models.downloadCancelled = true }) {
+                            SuiteOutlinedButton(onClick = { Models.downloadCancelled = true }) {
                                 Text("Annulla download")
                             }
                         }
@@ -1945,7 +1974,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                 Text("✅ Modello pronto, tutto offline.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     modifier = Modifier.weight(1f))
-                                IconButton(onClick = {
+                                SuiteIconButton(onClick = {
                                     Models.delete(ctx, selectedModel); modelTick++
                                     AppState.addLog("Modello ${selectedModel.label} eliminato.")
                                 }) {
@@ -1959,7 +1988,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             }
                             Text("Motore: $engineLabel",
                                 style = MaterialTheme.typography.bodySmall)
-                            OutlinedButton(
+                            SuiteOutlinedButton(
                                 enabled = !benchRunning,
                                 onClick = {
                                     benchRunning = true
@@ -2016,7 +2045,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                     else "🚀 Test velocità motore (Boost)")
                             }
                         }
-                        else -> Button(onClick = {
+                        else -> SuiteButton(onClick = {
                             scope.launch {
                                 val r = Models.download(ctx, selectedModel)
                                 modelTick++
@@ -2059,7 +2088,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         coriProgress != null -> {
                             ExpressiveProgress(coriProgress,
                                 "Scarico il modello Cori… poi funzionerà offline.")
-                            OutlinedButton(
+                            SuiteOutlinedButton(
                                 onClick = { Models.downloadCancelled = true }) {
                                 Text("Annulla download")
                             }
@@ -2070,7 +2099,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             Text("✅ Modello Cori pronto, tutto offline.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.weight(1f))
-                            IconButton(onClick = {
+                            SuiteIconButton(onClick = {
                                 Models.delete(ctx, Models.CORI); modelTick++
                                 AppState.addLog("Modello Cori eliminato.")
                             }) {
@@ -2078,7 +2107,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                     contentDescription = "Elimina modello Cori")
                             }
                         }
-                        else -> Button(onClick = {
+                        else -> SuiteButton(onClick = {
                             scope.launch {
                                 val r = Models.download(ctx, Models.CORI)
                                 modelTick++
@@ -2130,7 +2159,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             instProgress != null -> {
                                 ExpressiveProgress(instProgress,
                                     "Scarico il modello Strumenti…")
-                                OutlinedButton(onClick = {
+                                SuiteOutlinedButton(onClick = {
                                     Models.downloadCancelled = true
                                 }) { Text("Annulla download") }
                             }
@@ -2141,7 +2170,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                 Text("✅ Modello Strumenti pronto, offline.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     modifier = Modifier.weight(1f))
-                                IconButton(onClick = {
+                                SuiteIconButton(onClick = {
                                     InstrumentModel.delete(ctx); modelTick++
                                     AppState.addLog(
                                         "Modello Strumenti eliminato.")
@@ -2151,7 +2180,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                             "Elimina modello Strumenti")
                                 }
                             }
-                            else -> Button(onClick = {
+                            else -> SuiteButton(onClick = {
                                 scope.launch {
                                     AppState.addLog(
                                         "Download modello Strumenti personale: " +
@@ -2198,7 +2227,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        FilterChip(
+                        SuiteFilterChip(
                             selected = !remoteMode,
                             onClick = {
                                 remoteMode = false
@@ -2207,7 +2236,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             },
                             label = { SingleLineLabel("Locale · offline") },
                         )
-                        FilterChip(
+                        SuiteFilterChip(
                             selected = remoteMode,
                             onClick = {
                                 remoteMode = true
@@ -2255,7 +2284,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            OutlinedButton(
+                            SuiteOutlinedButton(
                                 onClick = {
                                     qrTarget = RemoteServerRole.PRIMARY
                                     launchQrCamera()
@@ -2266,7 +2295,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                 Text("Scansiona QR principale",
                                     maxLines = 1, softWrap = false)
                             }
-                            OutlinedButton(
+                            SuiteOutlinedButton(
                                 onClick = {
                                     qrTarget = RemoteServerRole.PRIMARY
                                     qrImport.launch(arrayOf("image/*"))
@@ -2307,7 +2336,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            OutlinedButton(
+                            SuiteOutlinedButton(
                                 onClick = {
                                     qrTarget = RemoteServerRole.BACKUP
                                     launchQrCamera()
@@ -2318,7 +2347,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                 Text("Scansiona QR riserva",
                                     maxLines = 1, softWrap = false)
                             }
-                            OutlinedButton(
+                            SuiteOutlinedButton(
                                 onClick = {
                                     qrTarget = RemoteServerRole.BACKUP
                                     qrImport.launch(arrayOf("image/*"))
@@ -2331,7 +2360,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
+                            SuiteOutlinedButton(
                                 enabled = !remoteTesting &&
                                     remoteConfigs().any { it.configured },
                                 onClick = { probeRemoteServers(fromTest = true) },
@@ -2375,7 +2404,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             "riverberi forti possono lasciare residui. La separazione può " +
                             "richiedere alcuni minuti e scaldare il telefono: è normale.",
                         style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick = { showLog = !showLog }) {
+                    SuiteOutlinedButton(onClick = { showLog = !showLog }) {
                         Text(if (showLog) "Nascondi registro" else "Mostra registro tecnico")
                     }
                     if (showLog) {
@@ -2399,23 +2428,23 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         style = MaterialTheme.typography.titleMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { section = "separa" }) {
+                        SuiteButton(onClick = { section = "separa" }) {
                             Icon(Icons.Filled.Mic, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             SingleLineLabel("Separa una canzone")
                         }
-                        OutlinedButton(onClick = { section = "libreria" }) {
+                        SuiteOutlinedButton(onClick = { section = "libreria" }) {
                             Icon(Icons.Filled.LibraryMusic, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             SingleLineLabel("Apri la libreria")
                         }
-                        OutlinedButton(onClick = { section = "motore" }) {
+                        SuiteOutlinedButton(onClick = { section = "motore" }) {
                             Icon(Icons.Filled.Memory, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             SingleLineLabel("Motore e server")
                         }
                         if (result != null) {
-                            OutlinedButton(onClick = { section = "separa" }) {
+                            SuiteOutlinedButton(onClick = { section = "separa" }) {
                                 Icon(Icons.Filled.PlayArrow, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
                                 SingleLineLabel("Vai al mixer")
@@ -2442,10 +2471,10 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         ExpressiveProgress(w.progress, w.label)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { section = "separa" }) {
+                            SuiteButton(onClick = { section = "separa" }) {
                                 SingleLineLabel("Segui in Separa")
                             }
-                            OutlinedButton(onClick = {
+                            SuiteOutlinedButton(onClick = {
                                 SeparationService.cancel(ctx)
                             }) { SingleLineLabel("Annulla separazione") }
                         }
@@ -2459,7 +2488,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         Text("⚠️ ${w.message}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.error)
-                        OutlinedButton(onClick = { section = "separa" }) {
+                        SuiteOutlinedButton(onClick = { section = "separa" }) {
                             SingleLineLabel("Riprova in Separa")
                         }
                     }
@@ -2546,25 +2575,27 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = {
+                                SuiteButton(onClick = {
                                     result = item
                                     MixerHub.load(item)
                                     section = "separa"
                                     AppState.addLog(
                                         "Home: apro mixer \"${item.title}\"")
                                 }) { SingleLineLabel("Apri mixer") }
-                                OutlinedButton(onClick = { libraryDetail = item }) {
+                                SuiteOutlinedButton(onClick = { libraryDetail = item }) {
                                     SingleLineLabel("Dettaglio e azioni")
                                 }
                             }
                         }
-                        OutlinedButton(onClick = { section = "libreria" }) {
+                        SuiteOutlinedButton(onClick = { section = "libreria" }) {
                             SingleLineLabel("Tutte le separazioni")
                         }
                     }
                 }
             }
                 }
+            }
+            }
             }
             // Dettaglio separazione (v1.8.0): tutte le azioni sulla
             // versione scelta, senza riseparare.
@@ -2652,17 +2683,17 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                         style = MaterialTheme.typography.bodySmall)
                                 }
                             }
-                            Button(onClick = { openMixer(1f, 0.25f, false) },
+                            SuiteButton(onClick = { openMixer(1f, 0.25f, false) },
                                 modifier = Modifier.fillMaxWidth()) {
                                 Text("Apri mixer / rifai il mix")
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = {
+                                SuiteOutlinedButton(onClick = {
                                     openMixer(1f, 0f, true, 0f, 0f)
                                 }, modifier = Modifier.weight(1f)) {
                                     Text("▶ Solo base")
                                 }
-                                OutlinedButton(onClick = {
+                                SuiteOutlinedButton(onClick = {
                                     openMixer(0f, 1f, true, 1f, 0f)
                                 }, modifier = Modifier.weight(1f)) {
                                     Text(if (item.hasChoirs)
@@ -2671,12 +2702,12 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             }
                             if (item.hasChoirs) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(onClick = {
+                                    SuiteOutlinedButton(onClick = {
                                         openMixer(1f, 0f, true, 0f, 1f)
                                     }, modifier = Modifier.weight(1f)) {
                                         Text("▶ Base + cori")
                                     }
-                                    OutlinedButton(onClick = {
+                                    SuiteOutlinedButton(onClick = {
                                         openMixer(0f, 0f, true, 0f, 1f)
                                     }, modifier = Modifier.weight(1f)) {
                                         Text("▶ Solo cori")
@@ -2686,11 +2717,11 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             Text("Esporta in Download/VoceLibera (WAV con metadati)",
                                 style = MaterialTheme.typography.titleSmall)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { exportStem(item.baseWav, "base") },
+                                SuiteOutlinedButton(onClick = { exportStem(item.baseWav, "base") },
                                     modifier = Modifier.weight(1f)) { Text("Base") }
-                                OutlinedButton(onClick = { exportStem(item.voceWav, "voce") },
+                                SuiteOutlinedButton(onClick = { exportStem(item.voceWav, "voce") },
                                     modifier = Modifier.weight(1f)) { Text("Voce") }
-                                OutlinedButton(onClick = {
+                                SuiteOutlinedButton(onClick = {
                                     scope.launch {
                                         val mix = withContext(Dispatchers.IO) {
                                             exportMixWav(item, 1f, 0.25f)
@@ -2701,15 +2732,15 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             }
                             if (item.hasChoirs) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(onClick = {
+                                    SuiteOutlinedButton(onClick = {
                                         exportStem(item.leadWav!!, "voce principale")
                                     }, modifier = Modifier.weight(1f)) {
                                         Text("Principale")
                                     }
-                                    OutlinedButton(onClick = {
+                                    SuiteOutlinedButton(onClick = {
                                         exportStem(item.coriWav!!, "cori")
                                     }, modifier = Modifier.weight(1f)) { Text("Cori") }
-                                    OutlinedButton(onClick = {
+                                    SuiteOutlinedButton(onClick = {
                                         scope.launch {
                                             val mix = withContext(Dispatchers.IO) {
                                                 exportMixWav(item, 1f, 0f, 0f, 1f)
@@ -2728,7 +2759,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                     verticalArrangement =
                                         Arrangement.spacedBy(8.dp)) {
                                     InstrumentStems.ALL.forEach { stem ->
-                                        OutlinedButton(onClick = {
+                                        SuiteOutlinedButton(onClick = {
                                             exportStem(
                                                 item.instrumentStems[stem.id]!!,
                                                 stem.label.lowercase())
@@ -2738,11 +2769,11 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             }
                             Text("Condividi", style = MaterialTheme.typography.titleSmall)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { shareStem(item.baseWav, "base") },
+                                SuiteOutlinedButton(onClick = { shareStem(item.baseWav, "base") },
                                     modifier = Modifier.weight(1f)) { Text("Base") }
-                                OutlinedButton(onClick = { shareStem(item.voceWav, "voce") },
+                                SuiteOutlinedButton(onClick = { shareStem(item.voceWav, "voce") },
                                     modifier = Modifier.weight(1f)) { Text("Voce") }
-                                OutlinedButton(onClick = {
+                                SuiteOutlinedButton(onClick = {
                                     scope.launch {
                                         val mix = withContext(Dispatchers.IO) {
                                             exportMixWav(item, 1f, 0.25f)
@@ -2753,12 +2784,12 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             }
                             if (item.hasChoirs) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(onClick = {
+                                    SuiteOutlinedButton(onClick = {
                                         shareStem(item.leadWav!!, "voce principale")
                                     }, modifier = Modifier.weight(1f)) {
                                         Text("Principale")
                                     }
-                                    OutlinedButton(onClick = {
+                                    SuiteOutlinedButton(onClick = {
                                         shareStem(item.coriWav!!, "cori")
                                     }, modifier = Modifier.weight(1f)) { Text("Cori") }
                                 }
@@ -2770,7 +2801,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                     verticalArrangement =
                                         Arrangement.spacedBy(8.dp)) {
                                     InstrumentStems.ALL.forEach { stem ->
-                                        OutlinedButton(onClick = {
+                                        SuiteOutlinedButton(onClick = {
                                             shareStem(
                                                 item.instrumentStems[stem.id]!!,
                                                 stem.label.lowercase())
@@ -2783,12 +2814,12 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             }
                             Text("Invia alle app della suite",
                                 style = MaterialTheme.typography.titleSmall)
-                            OutlinedButton(onClick = {
+                            SuiteOutlinedButton(onClick = {
                                 libraryDetail = null; libraryHandoff = item
                             }, modifier = Modifier.fillMaxWidth()) {
                                 Text(when { item.hasInstruments -> "Migliora uno stem in AudioLibera"; item.hasChoirs -> "Modifica in AudioLibera (base, voce, principale o cori)"; else -> "Modifica in AudioLibera (base o voce)" })
                             }
-                            OutlinedButton(onClick = {
+                            SuiteOutlinedButton(onClick = {
                                 libraryDetail = null
                                 launchKaraokeHandoff(ctx, scope, item) { f, t ->
                                     missingAppDialog = Triple(f, t, "VideoLibera")
@@ -2796,7 +2827,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             }, modifier = Modifier.fillMaxWidth()) {
                                 Text("Crea video karaoke in VideoLibera")
                             }
-                            OutlinedButton(onClick = {
+                            SuiteOutlinedButton(onClick = {
                                 libraryDetail = null
                                 launchKaraokeHandoff(ctx, scope, item,
                                     PKG_KARAOKELIBERA, "KaraokeLibera") { f, t ->
@@ -2805,7 +2836,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             }, modifier = Modifier.fillMaxWidth()) {
                                 Text("Canta in KaraokeLibera (live/TV)")
                             }
-                            OutlinedButton(onClick = {
+                            SuiteOutlinedButton(onClick = {
                                 libraryDetail = null
                                 launchSuiteHandoff(ctx, scope, item.voceWav,
                                     "${item.title} - voce",
@@ -2816,12 +2847,12 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             }, modifier = Modifier.fillMaxWidth()) {
                                 Text("Trascrivi la voce in TrascriviLibera")
                             }
-                            OutlinedButton(onClick = {
+                            SuiteOutlinedButton(onClick = {
                                 libraryDetail = null; metaEditTarget = item
                             }, modifier = Modifier.fillMaxWidth()) {
                                 Text("Metadati (titolo, artista, album…)")
                             }
-                            OutlinedButton(onClick = {
+                            SuiteOutlinedButton(onClick = {
                                 libraryDetail = null; libraryDelete = item
                             }, modifier = Modifier.fillMaxWidth()) {
                                 Icon(Icons.Filled.Delete, contentDescription = null)
@@ -2831,7 +2862,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         }
                     },
                     confirmButton = {
-                        TextButton(onClick = { libraryDetail = null }) {
+                        SuiteTextButton(onClick = { libraryDetail = null }) {
                             Text("Chiudi")
                         }
                     },
@@ -2853,7 +2884,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             "I file già esportati in Download non vengono toccati.")
                     },
                     confirmButton = {
-                        TextButton(onClick = {
+                        SuiteTextButton(onClick = {
                             if (result?.dir == item.dir ||
                                 MixerHub.result?.dir == item.dir) {
                                 MixerHub.stop(ctx)
@@ -2872,7 +2903,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         }) { Text("Elimina") }
                     },
                     dismissButton = {
-                        TextButton(onClick = { libraryDelete = null }) {
+                        SuiteTextButton(onClick = { libraryDelete = null }) {
                             Text("Annulla")
                         }
                     },
@@ -2911,7 +2942,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                     "nuova versione, originale preservato.",
                                     style = MaterialTheme.typography.bodySmall)
                                 InstrumentStems.ALL.forEach { stem ->
-                                    OutlinedButton(onClick = {
+                                    SuiteOutlinedButton(onClick = {
                                         libraryHandoff = null
                                         launchSuiteHandoff(ctx, scope,
                                             item.instrumentStems[stem.id]!!,
@@ -2934,7 +2965,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                 }
                             }
                             if (item.hasChoirs) {
-                                OutlinedButton(onClick = {
+                                SuiteOutlinedButton(onClick = {
                                     libraryHandoff = null
                                     launchSuiteHandoff(ctx, scope, item.leadWav!!,
                                         "${item.title} - voce principale",
@@ -2944,7 +2975,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                         missingAppDialog = Triple(f, t, "AudioLibera")
                                     }
                                 }) { Text("Voce principale") }
-                                OutlinedButton(onClick = {
+                                SuiteOutlinedButton(onClick = {
                                     libraryHandoff = null
                                     launchSuiteHandoff(ctx, scope, item.coriWav!!,
                                         "${item.title} - cori",
@@ -2957,7 +2988,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         }
                     },
                     confirmButton = {
-                        TextButton(onClick = {
+                        SuiteTextButton(onClick = {
                             libraryHandoff = null
                             launchSuiteHandoff(ctx, scope, item.baseWav,
                                 "${item.title} - base",
@@ -2969,7 +3000,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                     },
                     dismissButton = {
                         Row {
-                            TextButton(onClick = {
+                            SuiteTextButton(onClick = {
                                 libraryHandoff = null
                                 launchSuiteHandoff(ctx, scope, item.voceWav,
                                     "${item.title} - voce",
@@ -2978,7 +3009,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                     missingAppDialog = Triple(f, t, "AudioLibera")
                                 }
                             }) { Text("Voce") }
-                            TextButton(onClick = { libraryHandoff = null }) {
+                            SuiteTextButton(onClick = { libraryHandoff = null }) {
                                 Text("Annulla")
                             }
                         }
@@ -3001,14 +3032,14 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             "un'altra app.")
                     },
                     confirmButton = {
-                        TextButton(onClick = {
+                        SuiteTextButton(onClick = {
                             missingAppDialog = null
                             AppState.addLog("Suite: ripiego condivisione normale per \"$title\"")
                             shareFile(ctx, file, title)
                         }) { Text("Condividi normalmente") }
                     },
                     dismissButton = {
-                        TextButton(onClick = { missingAppDialog = null }) {
+                        SuiteTextButton(onClick = { missingAppDialog = null }) {
                             Text("Chiudi")
                         }
                     },
@@ -3028,17 +3059,17 @@ private fun StepperRow(label: String, valueText: String,
         Text(label, style = MaterialTheme.typography.bodyMedium)
         Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onMinus, enabled = minusEnabled,
+            SuiteOutlinedButton(onClick = onMinus, enabled = minusEnabled,
                 modifier = Modifier.weight(1f)) {
                 Text("−", fontSize = 20.sp, maxLines = 1)
             }
             Text(valueText, style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1.4f), maxLines = 2)
-            OutlinedButton(onClick = onPlus, enabled = plusEnabled,
+            SuiteOutlinedButton(onClick = onPlus, enabled = plusEnabled,
                 modifier = Modifier.weight(1f)) {
                 Text("+", fontSize = 20.sp, maxLines = 1)
             }
-            OutlinedButton(onClick = onReset,
+            SuiteOutlinedButton(onClick = onReset,
                 modifier = Modifier.weight(1.2f)) {
                 Text("Reset", maxLines = 1, softWrap = false)
             }
@@ -3065,10 +3096,10 @@ private fun StemControl(
             Text("$label ${(gain * 100).toInt()}%",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f))
-            FilterChip(selected = muted, onClick = onMute,
+            SuiteFilterChip(selected = muted, onClick = onMute,
                 label = { SingleLineLabel("Mute") })
             Spacer(Modifier.width(6.dp))
-            FilterChip(selected = solo, onClick = onSolo,
+            SuiteFilterChip(selected = solo, onClick = onSolo,
                 label = { SingleLineLabel("Solo") })
         }
         Slider(value = gain, onValueChange = onGain, valueRange = 0f..maxGain)
@@ -3152,7 +3183,7 @@ private fun MixerCard(
                     }
                 }
             }
-            OutlinedButton(onClick = { showMetaEdit = true }) {
+            SuiteOutlinedButton(onClick = { showMetaEdit = true }) {
                 Icon(Icons.Filled.Edit, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
                 Text("Metadati (titolo, artista, album…)")
@@ -3171,7 +3202,7 @@ private fun MixerCard(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(
+                SuiteButton(
                     onClick = {
                         if (isPlaying) MixerHub.pause()
                         else {
@@ -3224,7 +3255,7 @@ private fun MixerCard(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     InstrumentStems.PRESETS.forEach { preset ->
-                        FilterChip(
+                        SuiteFilterChip(
                             selected = instrumentGains == preset.gains &&
                                 instrumentMuted.isEmpty() &&
                                 instrumentSolo.isEmpty(),
@@ -3253,7 +3284,7 @@ private fun MixerCard(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ChoirLogic.Preset.entries.forEach { preset ->
-                        FilterChip(
+                        SuiteFilterChip(
                             selected = baseGain == preset.gains.base &&
                                 leadGain == preset.gains.lead &&
                                 coriGain == preset.gains.cori &&
@@ -3283,19 +3314,19 @@ private fun MixerCard(
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
+                    SuiteFilterChip(
                         selected = voiceGain == 0f && baseGain == 1f,
                         onClick = { player.voiceGain.value = 0f; player.baseGain.value = 1f },
                         label = { SingleLineLabel("🎤 Karaoke") })
-                    FilterChip(
+                    SuiteFilterChip(
                         selected = voiceGain == 0.25f && baseGain == 1f,
                         onClick = { player.voiceGain.value = 0.25f; player.baseGain.value = 1f },
                         label = { SingleLineLabel("Voce guida") })
-                    FilterChip(
+                    SuiteFilterChip(
                         selected = voiceGain == 1f && baseGain == 1f,
                         onClick = { player.voiceGain.value = 1f; player.baseGain.value = 1f },
                         label = { SingleLineLabel("Originale") })
-                    FilterChip(
+                    SuiteFilterChip(
                         selected = voiceGain == 1f && baseGain == 0f,
                         onClick = { player.voiceGain.value = 1f; player.baseGain.value = 0f },
                         label = { SingleLineLabel("Solo voce") })
@@ -3320,14 +3351,14 @@ private fun MixerCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(Icons.Filled.Repeat, contentDescription = null)
-                OutlinedButton(onClick = { player.setLoopA() }) {
+                SuiteOutlinedButton(onClick = { player.setLoopA() }) {
                     Text("A" + (loopA?.let { " ${fmtTime(it)}" } ?: ""))
                 }
-                OutlinedButton(onClick = { player.setLoopB() }) {
+                SuiteOutlinedButton(onClick = { player.setLoopB() }) {
                     Text("B" + (loopB?.let { " ${fmtTime(it)}" } ?: ""))
                 }
                 if (loopA != null || loopB != null) {
-                    OutlinedButton(onClick = { player.clearLoop() }) { Text("Via loop") }
+                    SuiteOutlinedButton(onClick = { player.clearLoop() }) { Text("Via loop") }
                 }
             }
             Text("Loop A–B: segna inizio e fine del passaggio da provare.",
@@ -3399,28 +3430,28 @@ private fun MixerCard(
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { exportTagged(result.baseWav, "base") }) {
+                SuiteOutlinedButton(onClick = { exportTagged(result.baseWav, "base") }) {
                     Icon(Icons.Filled.Download, contentDescription = null)
                     Spacer(Modifier.width(6.dp)); Text("Base")
                 }
-                OutlinedButton(onClick = { exportTagged(result.voceWav, "voce") }) {
+                SuiteOutlinedButton(onClick = { exportTagged(result.voceWav, "voce") }) {
                     Icon(Icons.Filled.Download, contentDescription = null)
                     Spacer(Modifier.width(6.dp)); Text("Voce")
                 }
                 if (result.hasChoirs) {
-                    OutlinedButton(onClick = {
+                    SuiteOutlinedButton(onClick = {
                         exportTagged(result.leadWav!!, "voce principale")
                     }) {
                         Icon(Icons.Filled.Download, contentDescription = null)
                         Spacer(Modifier.width(6.dp)); Text("Voce principale")
                     }
-                    OutlinedButton(onClick = {
+                    SuiteOutlinedButton(onClick = {
                         exportTagged(result.coriWav!!, "cori")
                     }) {
                         Icon(Icons.Filled.Download, contentDescription = null)
                         Spacer(Modifier.width(6.dp)); Text("Cori")
                     }
-                    OutlinedButton(onClick = {
+                    SuiteOutlinedButton(onClick = {
                         scope.launch {
                             val mix = withContext(Dispatchers.IO) {
                                 exportMixWav(result, 1f, 0f, 0f, 1f)
@@ -3434,7 +3465,7 @@ private fun MixerCard(
                 }
                 if (result.hasInstruments) {
                     InstrumentStems.ALL.forEach { stem ->
-                        OutlinedButton(onClick = {
+                        SuiteOutlinedButton(onClick = {
                             exportTagged(
                                 result.instrumentStems[stem.id]!!,
                                 stem.label.lowercase())
@@ -3448,7 +3479,7 @@ private fun MixerCard(
                 }
                 if (result.hasInstruments) {
                     InstrumentStems.ALL.forEach { stem ->
-                        OutlinedButton(onClick = {
+                        SuiteOutlinedButton(onClick = {
                             launchSuiteHandoff(ctx, scope,
                                 result.instrumentStems[stem.id]!!,
                                 "${result.title} - ${stem.label.lowercase()}",
@@ -3463,7 +3494,7 @@ private fun MixerCard(
                         }) { Text("Migliora ${stem.label.lowercase()}") }
                     }
                 }
-                OutlinedButton(onClick = {
+                SuiteOutlinedButton(onClick = {
                     scope.launch {
                         val mix = withContext(Dispatchers.IO) { currentMix() }
                         exportTagged(mix, "mix karaoke")
@@ -3475,22 +3506,22 @@ private fun MixerCard(
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { shareTagged(result.baseWav, "base") }) {
+                SuiteOutlinedButton(onClick = { shareTagged(result.baseWav, "base") }) {
                     Icon(Icons.Filled.Share, contentDescription = null)
                     Spacer(Modifier.width(6.dp)); Text("Condividi base")
                 }
-                OutlinedButton(onClick = { shareTagged(result.voceWav, "voce") }) {
+                SuiteOutlinedButton(onClick = { shareTagged(result.voceWav, "voce") }) {
                     Icon(Icons.Filled.Share, contentDescription = null)
                     Spacer(Modifier.width(6.dp)); Text("Condividi voce")
                 }
                 if (result.hasChoirs) {
-                    OutlinedButton(onClick = {
+                    SuiteOutlinedButton(onClick = {
                         shareTagged(result.leadWav!!, "voce principale")
                     }) {
                         Icon(Icons.Filled.Share, contentDescription = null)
                         Spacer(Modifier.width(6.dp)); Text("Condividi principale")
                     }
-                    OutlinedButton(onClick = {
+                    SuiteOutlinedButton(onClick = {
                         shareTagged(result.coriWav!!, "cori")
                     }) {
                         Icon(Icons.Filled.Share, contentDescription = null)
@@ -3499,7 +3530,7 @@ private fun MixerCard(
                 }
                 if (result.hasInstruments) {
                     InstrumentStems.ALL.forEach { stem ->
-                        OutlinedButton(onClick = {
+                        SuiteOutlinedButton(onClick = {
                             shareTagged(result.instrumentStems[stem.id]!!,
                                 stem.label.lowercase())
                         }) {
@@ -3525,7 +3556,7 @@ private fun MixerCard(
                 style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
+                SuiteButton(onClick = {
                     launchSuiteHandoff(ctx, scope, result.baseWav,
                         "${result.title} - base",
                         PKG_AUDIOLIBERA, "AudioLibera",
@@ -3536,7 +3567,7 @@ private fun MixerCard(
                     Icon(Icons.Filled.Edit, contentDescription = null)
                     Spacer(Modifier.width(6.dp)); Text("Base")
                 }
-                OutlinedButton(onClick = {
+                SuiteOutlinedButton(onClick = {
                     launchSuiteHandoff(ctx, scope, result.voceWav,
                         "${result.title} - voce",
                         PKG_AUDIOLIBERA, "AudioLibera",
@@ -3545,7 +3576,7 @@ private fun MixerCard(
                     }
                 }) { Text("Voce") }
                 if (result.hasChoirs) {
-                    OutlinedButton(onClick = {
+                    SuiteOutlinedButton(onClick = {
                         launchSuiteHandoff(ctx, scope, result.leadWav!!,
                             "${result.title} - voce principale",
                             PKG_AUDIOLIBERA, "AudioLibera",
@@ -3553,7 +3584,7 @@ private fun MixerCard(
                             missingAppDialog = Triple(f, t, "AudioLibera")
                         }
                     }) { Text("Voce principale") }
-                    OutlinedButton(onClick = {
+                    SuiteOutlinedButton(onClick = {
                         launchSuiteHandoff(ctx, scope, result.coriWav!!,
                             "${result.title} - cori",
                             PKG_AUDIOLIBERA, "AudioLibera",
@@ -3564,7 +3595,7 @@ private fun MixerCard(
                 }
                 if (result.hasInstruments) {
                     InstrumentStems.ALL.forEach { stem ->
-                        OutlinedButton(onClick = {
+                        SuiteOutlinedButton(onClick = {
                             launchSuiteHandoff(ctx, scope,
                                 result.instrumentStems[stem.id]!!,
                                 "${result.title} - ${stem.label.lowercase()}",
@@ -3579,7 +3610,7 @@ private fun MixerCard(
                         }) { Text("Migliora ${stem.label.lowercase()}") }
                     }
                 }
-                OutlinedButton(onClick = {
+                SuiteOutlinedButton(onClick = {
                     scope.launch {
                         val mix = withContext(Dispatchers.IO) { currentMix() }
                         launchSuiteHandoff(ctx, scope, mix,
@@ -3591,7 +3622,7 @@ private fun MixerCard(
                     }
                 }) { Text("Mix corrente") }
             }
-            OutlinedButton(onClick = {
+            SuiteOutlinedButton(onClick = {
                 launchSuiteHandoff(ctx, scope, result.voceWav,
                     "${result.title} - voce",
                     PKG_TRASCRIVILIBERA, "TrascriviLibera",
@@ -3604,7 +3635,7 @@ private fun MixerCard(
                 Text(if (trascriviInstalled) "Trascrivi la voce in TrascriviLibera"
                     else "Trascrivi la voce (TrascriviLibera non installata)")
             }
-            Button(onClick = {
+            SuiteButton(onClick = {
                 launchKaraokeHandoff(ctx, scope, result) { f, t ->
                     missingAppDialog = Triple(f, t, "VideoLibera")
                 }
@@ -3617,7 +3648,7 @@ private fun MixerCard(
                 (if (result.hasChoirs) "Manda base+cori e voce principale a VideoLibera: cerca il testo " else "Manda base e voce guida a VideoLibera: cerca il testo ") +
                     "sincronizzato e crea il video karaoke.",
                 style = MaterialTheme.typography.bodySmall)
-            Button(onClick = {
+            SuiteButton(onClick = {
                 launchKaraokeHandoff(ctx, scope, result,
                     PKG_KARAOKELIBERA, "KaraokeLibera") { f, t ->
                     missingAppDialog = Triple(f, t, "KaraokeLibera")
@@ -3645,14 +3676,14 @@ private fun MixerCard(
                             "un'altra app.")
                     },
                     confirmButton = {
-                        TextButton(onClick = {
+                        SuiteTextButton(onClick = {
                             missingAppDialog = null
                             AppState.addLog("Suite: ripiego condivisione normale per \"$title\"")
                             shareFile(ctx, file, title)
                         }) { Text("Condividi normalmente") }
                     },
                     dismissButton = {
-                        TextButton(onClick = { missingAppDialog = null }) {
+                        SuiteTextButton(onClick = { missingAppDialog = null }) {
                             Text("Chiudi")
                         }
                     },
