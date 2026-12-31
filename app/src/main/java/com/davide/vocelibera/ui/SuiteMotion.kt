@@ -109,6 +109,9 @@ data class MotionTokens(
 )
 
 object SuiteMotion {
+    /** Progresso a riposo della transizione schermata: 0 = assestata. */
+    const val INITIAL_SCREEN_PROGRESS = 0f
+
     private val tokenCache = mutableMapOf<MotionStyle, MotionTokens>()
 
     // Synchronized: il warm-up gira su IO mentre la UI può già leggere.
@@ -391,7 +394,7 @@ fun SuiteScreenTransition(
     val motionEnabled = LocalSuiteMotionEnabled.current
     val tokens = rememberMotionTokens()
     var previousKey by remember { mutableStateOf(screenKey) }
-    val progress = remember { Animatable(1f) }
+    val progress = remember { Animatable(SuiteMotion.INITIAL_SCREEN_PROGRESS) }
     LaunchedEffect(screenKey) {
         if (screenKey != previousKey) {
             val dir = if (screenKey > previousKey) 1f else -1f

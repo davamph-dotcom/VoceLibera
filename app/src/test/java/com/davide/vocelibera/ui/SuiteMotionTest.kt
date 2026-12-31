@@ -12,6 +12,12 @@ import org.junit.Test
  */
 class SuiteMotionTest {
 
+    @Test fun initialScreenProgressIsSettled() {
+        // Regressione SuiteMotion: con 1f la prima schermata nasceva
+        // spostata a destra/tagliata e non si assestava mai.
+        assertEquals(0f, SuiteMotion.INITIAL_SCREEN_PROGRESS, 0.0001f)
+    }
+
     @Test fun defaultIsFluido() {
         assertEquals(MotionStyle.FLUIDO, MotionStyle.DEFAULT)
         assertEquals(

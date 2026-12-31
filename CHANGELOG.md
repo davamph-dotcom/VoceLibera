@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.6.2] - 2026-12-31
+
+- Fix regressione SuiteMotion all'apertura: la transizione schermata
+  nasceva spostata a destra/tagliata (progresso iniziale 1 invece di
+  0 assestato). Ora INITIAL_SCREEN_PROGRESS = 0f, con test di
+  regressione. Nessuna funzione, dato, modello o permesso cambiato.
+- Edizione personale a versionCode 31, sempre sopra la pubblica 30;
+  Strumenti resta solo personale, pesi mai in APK/repository.
+
+
 ## [2.6.1] - 2026-12-31
 
 - Nuova icona launcher adattiva con l'artwork suite approvato
