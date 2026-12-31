@@ -21,6 +21,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -51,6 +53,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -786,6 +789,7 @@ private fun exportInstrumentMixWav(
  * v1.8, back coerente. Il contenuto (separazione, mixer, libreria) è
  * invariato: qui si gestiscono solo tema, sfondo e navigazione.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VoceLiberaApp(incomingUri: Uri?) {
     val ctx = LocalContext.current
@@ -828,6 +832,13 @@ fun VoceLiberaApp(incomingUri: Uri?) {
     var motionEnabled by remember { mutableStateOf(SuiteMotionPrefs.isEnabled(ctx)) }
     var motionStyle by remember { mutableStateOf(SuiteMotionPrefs.style(ctx)) }
     var showAppearance by rememberSaveable { mutableStateOf(false) }
+    var showQuickPanel by remember { mutableStateOf(false) }
+    var quickHintSeen by remember {
+        mutableStateOf(appearancePrefs.getBoolean(QuickPanelLogic.HINT_KEY, false)) }
+    fun dismissQuickHint() {
+        quickHintSeen = true
+        appearancePrefs.edit().putBoolean(QuickPanelLogic.HINT_KEY, true).apply()
+    }
     var showExit by remember { mutableStateOf(false) }
     val work by AppState.work.collectAsState()
     val downloadProgress by Models.downloadProgress.collectAsState()
@@ -858,6 +869,8 @@ fun VoceLiberaApp(incomingUri: Uri?) {
         // uscita, con avviso se separazione/download/benchmark in corso.
         BackHandler {
             when {
+                // Indietro chiude solo il pannello rapido, sezione intatta.
+                showQuickPanel -> showQuickPanel = false
                 showExit -> { AppState.addLog("Back: chiudo conferma uscita"); showExit = false }
                 showAppearance -> {
                     AppState.addLog("Back: Aspetto -> principale")
@@ -974,16 +987,26 @@ fun VoceLiberaApp(incomingUri: Uri?) {
                     androidx.compose.foundation.interaction.MutableInteractionSource()
                 }
                 Surface(
-                    onClick = {
-                        showAppearance = true
-                        AppState.addLog("Aspetto: aperto da ingranaggio")
-                    },
                     modifier = Modifier.align(Alignment.BottomEnd)
                         .padding(WindowInsets.systemBars.asPaddingValues())
                         .padding(end = 18.dp, bottom = 24.dp)
                         .size(64.dp)
-                        .suitePressScale(gearInteraction, small = true),
-                    interactionSource = gearInteraction,
+                        .suitePressScale(gearInteraction, small = true)
+                        .clip(RoundedCornerShape(22.dp))
+                        .combinedClickable(
+                            interactionSource = gearInteraction,
+                            indication = androidx.compose.material3.ripple(),
+                            onClick = {
+                                showAppearance = true
+                                AppState.addLog("Aspetto: aperto da ingranaggio")
+                            },
+                            onLongClick = {
+                                dismissQuickHint()
+                                showQuickPanel = true
+                                AppState.addLog("Pannello rapido: aperto da ingranaggio")
+                            },
+                            onLongClickLabel = "Apri pannello rapido",
+                        ),
                     shape = RoundedCornerShape(22.dp),
                     color = gearSurface,
                     contentColor = if (gearSurface.luminance() > 0.45f)
@@ -998,7 +1021,65 @@ fun VoceLiberaApp(incomingUri: Uri?) {
                             modifier = Modifier.size(30.dp))
                     }
                 }
+                if (!showQuickPanel &&
+                    QuickPanelLogic.shouldShowHint(quickHintSeen)) {
+                    Row(
+                        Modifier.align(Alignment.BottomEnd)
+                            .padding(WindowInsets.systemBars.asPaddingValues())
+                            .padding(end = 18.dp, bottom = 96.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme
+                                    .surfaceContainerHigh.copy(alpha = 0.95f))
+                                .padding(start = 12.dp, end = 4.dp,
+                                    top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Tieni premuto: pannello rapido",
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1, softWrap = false)
+                            SuiteIconButton(onClick = { dismissQuickHint() }) {
+                                Icon(Icons.Filled.Close,
+                                    contentDescription = "Chiudi suggerimento",
+                                    modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
             }
+            // Pannello rapido sopra la sezione corrente: cambi immediati,
+            // separazione/libreria/modelli intatti.
+            QuickPanelSheet(
+                visible = showQuickPanel && !showAppearance && !compact,
+                themeMode = themeMode,
+                onThemeMode = {
+                    themeMode = it
+                    appearancePrefs.edit().putString("theme_mode", it.name).apply()
+                },
+                motionEnabled = motionEnabled,
+                onMotionEnabled = {
+                    motionEnabled = it
+                    SuiteMotionPrefs.setEnabled(ctx, it)
+                },
+                motionStyle = motionStyle,
+                onMotionStyle = {
+                    motionStyle = it
+                    SuiteMotionPrefs.setStyle(ctx, it)
+                },
+                background = background,
+                onBackground = {
+                    background = it
+                    appearancePrefs.edit().putString("background_style", it.name)
+                        .putBoolean("glass", it != BackgroundStyle.MINIMALE).apply()
+                },
+                onOpenAppearance = {
+                    showQuickPanel = false
+                    showAppearance = true
+                },
+                onDismiss = { showQuickPanel = false },
+            )
         }
         }
     }

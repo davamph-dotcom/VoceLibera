@@ -20,8 +20,8 @@ android {
         applicationId = "com.davide.vocelibera"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "2.6.2"
+        versionCode = 32
+        versionName = "2.6.3"
         // Solo arm64: telefoni reali di Davide, APK molto più leggero (ONNX Runtime nativo).
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -38,7 +38,7 @@ android {
             // Personale sempre sopra la pubblica: un aggiornamento
             // pubblico da hub/GitHub (vc30) non puo' sovrascriverla e
             // far perdere Strumenti.
-            versionCode = 31
+            versionCode = 33
         }
     }
     signingConfigs {

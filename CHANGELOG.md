@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.6.3] - 2026-12-31
+
+- Pannello rapido sull'ingranaggio: pressione lunga apre tema
+  Chiaro/Scuro/Sistema, animazioni on/off + Morbido/Fluido/Vivace e
+  i 4 sfondi con anteprima, effetto immediato restando sulla sezione
+  corrente; chiusura tocco fuori/trascino/Indietro, suggerimento una
+  tantum, tocco singolo invariato verso Aspetto.
+
+
 ## [2.6.2] - 2026-12-31
 
 - Fix regressione SuiteMotion all'apertura: la transizione schermata
