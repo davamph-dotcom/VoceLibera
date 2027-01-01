@@ -58,7 +58,6 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
@@ -329,6 +328,34 @@ internal fun SingleLineLabel(text: String) {
         fontSize = nominalSp.sp,
         lineHeight = (nominalSp * 1.25f).sp,
     )
+}
+
+/**
+ * Sezioni v2.7.0 (piano UI suite): "Cosa vuoi fare?" con una sezione
+ * alla volta. Separa è la prima schermata (azione principale), poi
+ * Mixer, Libreria, Strumenti (solo edizione personale) e
+ * Motore/Server (modelli, remoto, questo telefono come server:
+ * nessuna funzione rimossa nel riordino). La vecchia Home non esiste
+ * più: stato in testa e ultime separazioni nel Mixer.
+ */
+internal fun voceSectionIds(personal: Boolean): List<String> =
+    if (personal) listOf("separa", "mixer", "libreria", "strumenti", "motore")
+    else listOf("separa", "mixer", "libreria", "motore")
+
+internal fun normalizeVoceSection(section: String, personal: Boolean): String =
+    if (section in voceSectionIds(personal)) section else "separa"
+
+internal fun voceSectionHint(section: String): String = when (section) {
+    "mixer" -> "Mixer: base, voce e stem sincronizzati, tono, tempo, " +
+        "loop A-B ed export del brano scelto."
+    "libreria" -> "Libreria: tutte le separazioni salvate, ricerca, " +
+        "dettaglio, export e invio alle app della suite."
+    "strumenti" -> "Strumenti (personale): sei stem batteria, basso, " +
+        "altro, voce, chitarra e pianoforte; modello scaricato a parte."
+    "motore" -> "Motore/Server: modelli, benchmark Boost, server " +
+        "remoto con failover e questo telefono come server."
+    else -> "Separa: scegli canzone, modello e motore locale o " +
+        "remoto; il risultato si apre nel Mixer."
 }
 
 // ---------- Utilità ----------
@@ -1149,21 +1176,29 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
     // stop onDispose.
     val player = MixerHub.player
 
-    // Sezione corrente (v2.1.0): Home all'avvio, ricordata a rotazione/
-    // mezza schermata. Tutto lo stato (canzone, modello, motore, libreria,
-    // mixer singleton) vive qui sopra le sezioni: cambiarla non perde
-    // niente e non ferma separazione, download, server o riproduzione.
-    var section by rememberSaveable { mutableStateOf("home") }
+    // Sezione corrente (v2.7.0): Separa all'avvio (azione principale,
+    // niente Home), ricordata a rotazione/mezza schermata. Tutto lo
+    // stato (canzone, modello, motore, campi URL/token, ricerca
+    // libreria, mixer singleton) vive qui sopra le sezioni: cambiarla
+    // non perde niente e non ferma separazione, download, server o
+    // riproduzione. Una sezione salvata vecchia ("home") o Strumenti
+    // in edizione pubblica ricade in Separa.
+    var section by rememberSaveable { mutableStateOf("separa") }
     val sectionScroll = rememberScrollState()
-    LaunchedEffect(section) { sectionScroll.scrollTo(0) }
+    LaunchedEffect(section) {
+        val normalized = normalizeVoceSection(section, Edition.PERSONAL)
+        if (normalized != section) section = normalized
+        else sectionScroll.scrollTo(0)
+    }
     val serverRunning by ServerModeState.running.collectAsState()
     val serverStatus by ServerModeState.status.collectAsState()
     val playerPlaying by player.isPlaying.collectAsState()
-    // Back coerente: da una sezione si torna in Home; in Home decide la
-    // shell (conferma uscita). In Aspetto il contenuto non è composto.
-    BackHandler(enabled = section != "home") {
-        AppState.addLog("Back: sezione $section -> Home")
-        section = "home"
+    // Back coerente: da una sezione si torna in Separa (principale);
+    // in Separa decide la shell (conferma uscita). In Aspetto il
+    // contenuto non è composto.
+    BackHandler(enabled = section != "separa") {
+        AppState.addLog("Back: sezione $section -> Separa")
+        section = "separa"
     }
 
     fun pickSong(uri: Uri) {
@@ -1300,10 +1335,11 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
             }
         }
     }
-    // Entrando in Separa o Motore/Server in modalità Remoto, ricontrolla
-    // chi è attivo (così il ritorno al principale si vede subito).
+    // Entrando in Separa, Strumenti o Motore/Server in modalità
+    // Remoto, ricontrolla chi è attivo (così il ritorno al principale
+    // si vede subito).
     LaunchedEffect(section, remoteMode) {
-        if (remoteMode && (section == "separa" || section == "motore")) {
+        if (remoteMode && section in listOf("separa", "strumenti", "motore")) {
             probeRemoteServers(fromTest = false)
         }
     }
@@ -1349,8 +1385,8 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                 Toast.LENGTH_LONG).show()
         }
     }
-    // Categorie v2.1.0: barra fissa in alto (Home/Separa/Libreria/
-    // Motore-Server), contenuto scorrevole a piena altezza sotto di lei
+    // Sezioni v2.7.0: testa fissa (titolo, stato, "Cosa vuoi fare?"),
+    // contenuto scorrevole a piena altezza sotto di lei
     // fino al bordo inferiore. Nessuna zona morta in basso: insets e
     // 108dp trasparenti di fine scroll sono padding INTERNO al
     // contenuto, così l'ultimo elemento si legge sopra il gear ma
@@ -1387,25 +1423,97 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             FontWeight.Bold else FontWeight.Normal)
                 }
             }
-            // SuiteMotion: barra sezioni a pillola che scorre e si
-            // allunga a molla; etichette intere, cambio sezione con
-            // aptica leggera. Stato sopra le sezioni: niente si perde.
-            val sectionItems = listOf(
-                    Triple("home", "Home", Icons.Filled.Home),
-                    Triple("separa", "Separa", Icons.Filled.Mic),
-                    Triple("libreria", "Libreria", Icons.Filled.LibraryMusic),
-                    Triple("motore", "Motore/Server", Icons.Filled.Memory),
-                )
-            SuiteTabBar(
-                items = sectionItems,
-                selected = sectionItems.first { it.first == section },
-                label = { it.second },
-                icon = { it.third },
-                onSelect = { item ->
-                    section = item.first
-                    AppState.addLog("Sezione: ${item.second}")
+            // Stato importante sempre visibile in testa (v2.7.0),
+            // qualunque sezione sia aperta sotto: lavoro in corso,
+            // motore/modello, libreria e server di questo telefono.
+            val headerModelReady = remember(modelTick, selectedModel) {
+                Models.isDownloaded(ctx, selectedModel)
+            }
+            Text(
+                buildString {
+                    when (val w = work) {
+                        is WorkState.Running -> append(
+                            "Separazione in corso · " +
+                                "${(w.progress.coerceIn(0f, 1f) * 100).toInt()}%" +
+                                (w.label?.let { " · $it" } ?: ""))
+                        is WorkState.Error -> append(
+                            "Ultima separazione non riuscita: ${w.message}")
+                        else -> append(
+                            result?.let {
+                                "Nel mixer: \"${it.title}\" · " +
+                                    if (playerPlaying) "in riproduzione"
+                                    else "in pausa o fermo"
+                            } ?: "Nessuna separazione nel mixer")
+                    }
+                    if (downloadProgress.isNotEmpty())
+                        append("\nDownload di un modello in corso…")
+                    if (benchRunning)
+                        append("\nBenchmark del motore (Boost) in corso…")
+                    append("\nMotore: " + if (remoteMode)
+                        "Remoto con failover, consenso a ogni invio"
+                    else "Locale offline")
+                    append(" · modello ${selectedModel.label} " +
+                        if (headerModelReady) "pronto"
+                        else "da scaricare in Motore/Server")
+                    if (Edition.PERSONAL && instruments)
+                        append(" · Strumenti attivo (6 stem)")
+                    append("\nLibreria: ${library.size} separazioni · " +
+                        "questo telefono come server: " +
+                        if (serverRunning) "acceso" else "spento")
                 },
-            )
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Bold)
+            if (remoteMode) {
+                RemoteActiveStatusText(remoteActive, remoteTesting)
+            }
+            // "Cosa vuoi fare?" (piano UI suite, come CasaLibera
+            // Server): chip interi in FlowRow, una sezione alla volta
+            // sotto; a carattere grande i chip vanno a capo interi,
+            // mai etichette spezzate a metà parola. Strumenti solo
+            // edizione personale.
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Cosa vuoi fare?",
+                        style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        voceSectionIds(Edition.PERSONAL).forEach { id ->
+                            val label = when (id) {
+                                "mixer" -> "Mixer"
+                                "libreria" -> "Libreria"
+                                "strumenti" -> "Strumenti"
+                                "motore" -> "Motore/Server"
+                                else -> "Separa"
+                            }
+                            SuiteFilterChip(
+                                selected = section == id,
+                                onClick = {
+                                    section = id
+                                    AppState.addLog("Sezione: $label")
+                                },
+                                label = { SingleLineLabel(label) },
+                                leadingIcon = {
+                                    Icon(
+                                        when (id) {
+                                            "mixer" -> Icons.Filled.PlayArrow
+                                            "libreria" ->
+                                                Icons.Filled.LibraryMusic
+                                            "strumenti" ->
+                                                Icons.Filled.MusicNote
+                                            "motore" -> Icons.Filled.Memory
+                                            else -> Icons.Filled.Mic
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp))
+                                },
+                            )
+                        }
+                    }
+                    Text(voceSectionHint(section),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
         Column(
             Modifier.weight(1f).fillMaxWidth()
@@ -1418,7 +1526,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
             // SuiteMotion: transizione sezione slide+fade a molla;
             // stato sopra le sezioni invariato, niente si ferma.
             SuiteScreenTransition(
-                screenKey = listOf("home", "separa", "libreria", "motore")
+                screenKey = voceSectionIds(Edition.PERSONAL)
                     .indexOf(section).coerceAtLeast(0),
                 fillSize = false,
             ) {
@@ -1531,45 +1639,35 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             style = MaterialTheme.typography.bodySmall)
                     }
                     if (Edition.PERSONAL) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Strumenti · build personale",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Bold)
-                                Text(
-                                    "Separa batteria, basso, altro, voce, " +
-                                        "chitarra e pianoforte. Modello " +
-                                        "136 MB scaricato a parte. Sul " +
-                                        "telefono può richiedere molti minuti " +
-                                        "e molta RAM: Server casa consigliato. " +
-                                        "Stem deboli (es. pianoforte assente) " +
-                                        "possono contenere artefatti se alzati. " +
-                                        InstrumentModel.LICENSE_NOTICE,
-                                    style = MaterialTheme.typography.bodySmall)
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Switch(checked = instruments, onCheckedChange = {
-                                instruments = it
-                                if (it) keepChoirs = false
-                                AppState.addLog("Strumenti personale: " +
-                                    if (it) "attivo" else "spento")
-                            })
-                        }
-                        if (instruments && !remoteMode &&
-                            !InstrumentModel.isDownloaded(ctx)) {
-                            Text("⚠️ Modello Strumenti non scaricato: " +
-                                "scaricalo in Motore/Server prima di " +
-                                "separare in Locale.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error)
-                        }
-                        if (instruments && remoteMode) {
-                            Text("Sul server serve supporto Strumenti " +
-                                "personale: se il server scelto non lo " +
-                                "supporta, te lo dico prima di inviare. " +
-                                "La riserva lo supporta solo con build " +
-                                "personale e modello scaricato lì.",
+                        // Strumenti ha la sua sezione (v2.7.0): qui solo
+                        // lo stato, così in Separa si vede se la prossima
+                        // separazione sarà a 6 stem.
+                        Column(verticalArrangement =
+                            Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                if (instruments)
+                                    "Strumenti personale: attivo (6 stem)"
+                                else "Strumenti personale: spento",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Bold)
+                            Text(
+                                if (instruments)
+                                    "La prossima separazione sarà batteria, " +
+                                        "basso, altro, voce, chitarra e " +
+                                        "pianoforte; il mixer a 6 stem si " +
+                                        "apre in Mixer."
+                                else "Separazione voce/base. Per i 6 stem " +
+                                    "attivalo nella sezione Strumenti.",
                                 style = MaterialTheme.typography.bodySmall)
+                            FlowRow(horizontalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                                verticalArrangement =
+                                    Arrangement.spacedBy(8.dp)) {
+                                SuiteOutlinedButton(
+                                    onClick = { section = "strumenti" }) {
+                                    SingleLineLabel("Apri Strumenti")
+                                }
+                            }
                         }
                     }
                     SuiteOutlinedButton(onClick = { section = "motore" }) {
@@ -1674,7 +1772,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                     if (info != null && !remoteMode && instruments &&
                         !InstrumentModel.isDownloaded(ctx)) {
                         Text("Prima scarica il modello Strumenti (136 MB) " +
-                            "in Motore/Server.",
+                            "nella sezione Strumenti.",
                             style = MaterialTheme.typography.bodySmall)
                     }
                     if (info != null && !remoteMode && !instruments &&
@@ -1827,6 +1925,19 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SuiteButton(onClick = {
+                                section = "mixer"
+                                AppState.addLog(
+                                    "Suite: apro Mixer \"${resForProposal.title}\"")
+                            }) {
+                                Icon(Icons.Filled.PlayArrow,
+                                    contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                SingleLineLabel("Vai al mixer")
+                            }
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SuiteOutlinedButton(onClick = {
                                 proposalDismissed = true
                                 launchSuiteHandoff(ctx, scope, resForProposal.baseWav,
                                     "${resForProposal.title} - base",
@@ -1862,13 +1973,31 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                 }
             }
 
-            // 3) Mixer
+            // Il mixer ha la sua sezione (v2.7.0): qui solo il
+            // rimando con lo stato, una sezione alla volta.
             val res = result
             if (res != null) {
-                MixerCard(res, player) { updated ->
-                    result = updated
-                    MixerHub.updateResult(updated)
-                    library = scanLibrary(ctx)
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Mixer pronto",
+                            style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "\"${res.title}\" · " +
+                                if (playerPlaying) "in riproduzione."
+                                else "in pausa o fermo.",
+                            style = MaterialTheme.typography.bodySmall)
+                        FlowRow(horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SuiteButton(onClick = { section = "mixer" }) {
+                                Icon(Icons.Filled.PlayArrow,
+                                    contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                SingleLineLabel("Vai al mixer")
+                            }
+                        }
+                    }
                 }
             }
                 }
@@ -2003,6 +2132,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                                 SuiteButton(onClick = {
                                                     result = item
                                                     MixerHub.load(item)
+                                                    section = "mixer"
                                                     AppState.addLog(
                                                         "Libreria: apro mixer \"${item.title}\"")
                                                 }) { SingleLineLabel("Apri mixer") }
@@ -2216,79 +2346,24 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
             }
 
             if (Edition.PERSONAL) {
+                // Modello Strumenti nella sua sezione (v2.7.0).
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Modello Strumenti · build personale",
+                        Text("Strumenti · build personale",
                             style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "HTDemucs 6s: batteria, basso, altro, voce, " +
-                                "chitarra, pianoforte. Download separato " +
-                                "136 MB, verificato SHA-256, mai incluso " +
-                                "nell'APK. Sul telefono separazione lenta " +
-                                "e pesante in RAM (2 thread, ottimizzazione " +
-                                "grafo disattivata per evitare OOM): " +
-                                "Server casa consigliato. " +
-                                InstrumentModel.LICENSE_NOTICE,
+                            "Attivazione e download del modello 6 stem " +
+                                "sono nella sezione Strumenti. " +
+                                if (instruments) "Ora è attivo."
+                                else "Ora è spento.",
                             style = MaterialTheme.typography.bodySmall)
-                        val instDownloaded = remember(modelTick) {
-                            InstrumentModel.isDownloaded(ctx)
-                        }
-                        val instProgress =
-                            downloadProgress[InstrumentModel.ID]
-                        when {
-                            instProgress != null -> {
-                                ExpressiveProgress(instProgress,
-                                    "Scarico il modello Strumenti…")
-                                SuiteOutlinedButton(onClick = {
-                                    Models.downloadCancelled = true
-                                }) { Text("Annulla download") }
-                            }
-                            instDownloaded -> Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement =
-                                    Arrangement.spacedBy(8.dp)) {
-                                Text("✅ Modello Strumenti pronto, offline.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f))
-                                SuiteIconButton(onClick = {
-                                    InstrumentModel.delete(ctx); modelTick++
-                                    AppState.addLog(
-                                        "Modello Strumenti eliminato.")
-                                }) {
-                                    Icon(Icons.Filled.Delete,
-                                        contentDescription =
-                                            "Elimina modello Strumenti")
-                                }
-                            }
-                            else -> SuiteButton(onClick = {
-                                scope.launch {
-                                    AppState.addLog(
-                                        "Download modello Strumenti personale: " +
-                                            InstrumentModel.LICENSE_NOTICE)
-                                    val r = InstrumentModel.download(ctx)
-                                    modelTick++
-                                    r.onSuccess {
-                                        AppState.addLog(
-                                            "Modello Strumenti scaricato e " +
-                                                "verificato SHA-256.")
-                                        Toast.makeText(ctx,
-                                            "Modello Strumenti pronto",
-                                            Toast.LENGTH_SHORT).show()
-                                    }.onFailure {
-                                        AppState.addLog(
-                                            "Download Strumenti fallito: " +
-                                                it.message)
-                                        Toast.makeText(ctx,
-                                            "Download fallito: ${it.message}",
-                                            Toast.LENGTH_LONG).show()
-                                    }
-                                }
-                            }) {
-                                Icon(Icons.Filled.CloudDownload,
-                                    contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Scarica modello Strumenti (136 MB)")
+                        FlowRow(horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SuiteOutlinedButton(
+                                onClick = { section = "strumenti" }) {
+                                SingleLineLabel("Apri Strumenti")
                             }
                         }
                     }
@@ -2498,137 +2573,52 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                 }
             }
                 }
-                else -> {
-            // HOME (v2.1.0): panoramica, stato, azioni rapide, recenti.
-            // Nessuna funzione vive solo qui: ogni pulsante porta alla
-            // sezione giusta, dove restano le schede complete.
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Cosa vuoi fare?",
-                        style = MaterialTheme.typography.titleMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SuiteButton(onClick = { section = "separa" }) {
-                            Icon(Icons.Filled.Mic, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            SingleLineLabel("Separa una canzone")
-                        }
-                        SuiteOutlinedButton(onClick = { section = "libreria" }) {
-                            Icon(Icons.Filled.LibraryMusic, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            SingleLineLabel("Apri la libreria")
-                        }
-                        SuiteOutlinedButton(onClick = { section = "motore" }) {
-                            Icon(Icons.Filled.Memory, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            SingleLineLabel("Motore e server")
-                        }
-                        if (result != null) {
-                            SuiteOutlinedButton(onClick = { section = "separa" }) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                SingleLineLabel("Vai al mixer")
-                            }
-                        }
-                    }
-                    Text(
-                        "Separa: scegli canzone, modello e motore locale o " +
-                            "remoto, poi usa il mixer karaoke. Libreria: " +
-                            "tutte le separazioni salvate. Motore/Server: " +
-                            "modelli, benchmark Boost, server remoto e " +
-                            "questo telefono come server.",
-                        style = MaterialTheme.typography.bodySmall)
+                "mixer" -> {
+            // MIXER (v2.7.0): sezione propria, non più in fondo a
+            // Separa. Stesso player singleton: cambiare sezione non
+            // ferma la riproduzione in background.
+            val resMixer = result
+            if (resMixer != null) {
+                MixerCard(resMixer, player) { updated ->
+                    result = updated
+                    MixerHub.updateResult(updated)
+                    library = scanLibrary(ctx)
                 }
-            }
-
-            // Stato in corso: separazione, download, benchmark, server.
-            when (val w = work) {
-                is WorkState.Running -> GlassCard(Modifier.fillMaxWidth()) {
+            } else {
+                GlassCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Separazione in corso",
+                        Text("Nessun brano nel mixer",
                             style = MaterialTheme.typography.titleMedium)
-                        ExpressiveProgress(w.progress, w.label)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Text(
+                            "Separa una canzone oppure apri una " +
+                                "separazione salvata: qui trovi base, " +
+                                "voce e stem sincronizzati, tono, tempo, " +
+                                "loop A-B ed export.",
+                            style = MaterialTheme.typography.bodySmall)
+                        FlowRow(horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SuiteButton(onClick = { section = "separa" }) {
-                                SingleLineLabel("Segui in Separa")
+                                Icon(Icons.Filled.Mic,
+                                    contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                SingleLineLabel("Separa una canzone")
                             }
-                            SuiteOutlinedButton(onClick = {
-                                SeparationService.cancel(ctx)
-                            }) { SingleLineLabel("Annulla separazione") }
+                            SuiteOutlinedButton(
+                                onClick = { section = "libreria" }) {
+                                Icon(Icons.Filled.LibraryMusic,
+                                    contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                SingleLineLabel("Apri la libreria")
+                            }
                         }
-                    }
-                }
-                is WorkState.Error -> GlassCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Ultima separazione non riuscita",
-                            style = MaterialTheme.typography.titleMedium)
-                        Text("⚠️ ${w.message}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error)
-                        SuiteOutlinedButton(onClick = { section = "separa" }) {
-                            SingleLineLabel("Riprova in Separa")
-                        }
-                    }
-                }
-                else -> {}
-            }
-
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Stato", style = MaterialTheme.typography.titleMedium)
-                    val modelReadyHome = remember(modelTick, selectedModel) {
-                        Models.isDownloaded(ctx, selectedModel)
-                    }
-                    Text(
-                        "Modello ${selectedModel.label}: " +
-                            if (modelReadyHome) "pronto sul telefono, tutto offline."
-                            else "da scaricare in Motore/Server " +
-                                "(${selectedModel.sizeMb}, una volta sola).",
-                        style = MaterialTheme.typography.bodyMedium)
-                    if (downloadProgress.isNotEmpty()) {
-                        Text("Download del modello in corso…",
-                            style = MaterialTheme.typography.bodyMedium)
-                    }
-                    if (benchRunning) {
-                        Text("Benchmark del motore (Boost) in corso…",
-                            style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Text(
-                        if (remoteMode)
-                            "Motore: Remoto con failover (principale " +
-                                "notebook, riserva Sony al TV). Consenso " +
-                                "chiesto a ogni invio."
-                        else "Motore: Locale, la canzone non lascia il telefono.",
-                        style = MaterialTheme.typography.bodyMedium)
-                    if (remoteMode) {
-                        RemoteActiveStatusText(remoteActive, remoteTesting)
-                    }
-                    Text(
-                        "Questo telefono come server: " +
-                            if (serverRunning) "acceso ($serverStatus)."
-                            else "spento.",
-                        style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        if (library.isEmpty())
-                            "Libreria: nessuna separazione salvata."
-                        else "Libreria: ${library.size} separazioni salvate.",
-                        style = MaterialTheme.typography.bodyMedium)
-                    val resHome = result
-                    if (resHome != null) {
-                        Text(
-                            "Nel mixer: \"${resHome.title}\"" +
-                                if (playerPlaying) " · in riproduzione."
-                                else " · in pausa o fermo.",
-                            style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
 
+            // Ultime separazioni (dalla vecchia Home): apri subito
+            // nel mixer senza passare dalla Libreria completa.
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2636,7 +2626,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         style = MaterialTheme.typography.titleMedium)
                     if (library.isEmpty()) {
                         Text("Nessuna separazione ancora: separa la prima " +
-                            "canzone e la ritroverai qui e in Libreria.",
+                            "canzone e la ritroverai nel Mixer e in Libreria.",
                             style = MaterialTheme.typography.bodySmall)
                     } else {
                         library.take(3).forEach { item ->
@@ -2659,9 +2649,9 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                 SuiteButton(onClick = {
                                     result = item
                                     MixerHub.load(item)
-                                    section = "separa"
+                                    section = "mixer"
                                     AppState.addLog(
-                                        "Home: apro mixer \"${item.title}\"")
+                                        "Mixer: apro mixer \"${item.title}\"")
                                 }) { SingleLineLabel("Apri mixer") }
                                 SuiteOutlinedButton(onClick = { libraryDetail = item }) {
                                     SingleLineLabel("Dettaglio e azioni")
@@ -2671,6 +2661,214 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         SuiteOutlinedButton(onClick = { section = "libreria" }) {
                             SingleLineLabel("Tutte le separazioni")
                         }
+                    }
+                }
+            }
+                }
+                "strumenti" -> {
+            // STRUMENTI (v2.7.0, solo personale): attivazione,
+            // modello scaricato a parte e limiti in una sezione sola.
+            // Pesi mai in APK/repository; in pubblica questa sezione
+            // non compare nel menu e ricade in Separa.
+            if (Edition.PERSONAL) {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Strumenti · build personale",
+                            style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Separa in 6 stem",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Bold)
+                            Text(
+                                "Separa batteria, basso, altro, voce, " +
+                                    "chitarra e pianoforte. Modello " +
+                                    "136 MB scaricato a parte. Sul " +
+                                    "telefono può richiedere molti minuti " +
+                                    "e molta RAM: Server casa consigliato. " +
+                                    "Stem deboli (es. pianoforte assente) " +
+                                    "possono contenere artefatti se alzati. " +
+                                    InstrumentModel.LICENSE_NOTICE,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Switch(checked = instruments, onCheckedChange = {
+                            instruments = it
+                            if (it) keepChoirs = false
+                            AppState.addLog("Strumenti personale: " +
+                                if (it) "attivo" else "spento")
+                        })
+                    }
+                    if (instruments && !remoteMode &&
+                        !InstrumentModel.isDownloaded(ctx)) {
+                        Text("⚠️ Modello Strumenti non scaricato: " +
+                            "scaricalo qui sotto prima di " +
+                            "separare in Locale.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                    if (instruments && remoteMode) {
+                        Text("Sul server serve supporto Strumenti " +
+                            "personale: se il server scelto non lo " +
+                            "supporta, te lo dico prima di inviare. " +
+                            "La riserva lo supporta solo con build " +
+                            "personale e modello scaricato lì.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                        FlowRow(horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SuiteButton(onClick = { section = "separa" }) {
+                                Icon(Icons.Filled.Mic,
+                                    contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                SingleLineLabel(
+                                    if (instruments)
+                                        "Vai a Separa e scegli la canzone"
+                                    else "Vai a Separa")
+                            }
+                            SuiteOutlinedButton(
+                                onClick = { section = "motore" }) {
+                                SingleLineLabel("Motore e server")
+                            }
+                        }
+                    }
+                }
+
+            if (Edition.PERSONAL) {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Modello Strumenti · build personale",
+                            style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "HTDemucs 6s: batteria, basso, altro, voce, " +
+                                "chitarra, pianoforte. Download separato " +
+                                "136 MB, verificato SHA-256, mai incluso " +
+                                "nell'APK. Sul telefono separazione lenta " +
+                                "e pesante in RAM (2 thread, ottimizzazione " +
+                                "grafo disattivata per evitare OOM): " +
+                                "Server casa consigliato. " +
+                                InstrumentModel.LICENSE_NOTICE,
+                            style = MaterialTheme.typography.bodySmall)
+                        val instDownloaded = remember(modelTick) {
+                            InstrumentModel.isDownloaded(ctx)
+                        }
+                        val instProgress =
+                            downloadProgress[InstrumentModel.ID]
+                        when {
+                            instProgress != null -> {
+                                ExpressiveProgress(instProgress,
+                                    "Scarico il modello Strumenti…")
+                                SuiteOutlinedButton(onClick = {
+                                    Models.downloadCancelled = true
+                                }) { Text("Annulla download") }
+                            }
+                            instDownloaded -> Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(8.dp)) {
+                                Text("✅ Modello Strumenti pronto, offline.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f))
+                                SuiteIconButton(onClick = {
+                                    InstrumentModel.delete(ctx); modelTick++
+                                    AppState.addLog(
+                                        "Modello Strumenti eliminato.")
+                                }) {
+                                    Icon(Icons.Filled.Delete,
+                                        contentDescription =
+                                            "Elimina modello Strumenti")
+                                }
+                            }
+                            else -> SuiteButton(onClick = {
+                                scope.launch {
+                                    AppState.addLog(
+                                        "Download modello Strumenti personale: " +
+                                            InstrumentModel.LICENSE_NOTICE)
+                                    val r = InstrumentModel.download(ctx)
+                                    modelTick++
+                                    r.onSuccess {
+                                        AppState.addLog(
+                                            "Modello Strumenti scaricato e " +
+                                                "verificato SHA-256.")
+                                        Toast.makeText(ctx,
+                                            "Modello Strumenti pronto",
+                                            Toast.LENGTH_SHORT).show()
+                                    }.onFailure {
+                                        AppState.addLog(
+                                            "Download Strumenti fallito: " +
+                                                it.message)
+                                        Toast.makeText(ctx,
+                                            "Download fallito: ${it.message}",
+                                            Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }) {
+                                Icon(Icons.Filled.CloudDownload,
+                                    contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Scarica modello Strumenti (136 MB)")
+                            }
+                        }
+                    }
+                }
+            }
+
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Come si usa",
+                            style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "1. Attiva Strumenti qui sopra (spegne " +
+                                "Mantieni i cori: una modalità alla " +
+                                "volta).\n" +
+                                "2. In Locale scarica prima il modello " +
+                                "(136 MB, una volta sola); in Remoto " +
+                                "serve un server tuo con supporto " +
+                                "Strumenti, consenso chiesto a ogni " +
+                                "invio.\n" +
+                                "3. Scegli la canzone in Separa e separa: " +
+                                "i sei stem si aprono in Mixer, " +
+                                "sincronizzati, con export del mix.\n" +
+                                "Limiti onesti: sul telefono può " +
+                                "richiedere molti minuti e molta RAM " +
+                                "(Server casa consigliato); stem deboli " +
+                                "o assenti possono contenere artefatti " +
+                                "se alzati. Non separa cantante 1 da " +
+                                "cantante 2.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            } else {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Strumenti solo nell'edizione personale",
+                            style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "La separazione a 6 stem non è inclusa " +
+                                "nell'edizione pubblica.",
+                            style = MaterialTheme.typography.bodySmall)
+                        SuiteButton(onClick = { section = "separa" }) {
+                            SingleLineLabel("Vai a Separa")
+                        }
+                    }
+                }
+            }
+                }
+                else -> {
+            // Sezione sconosciuta o vecchia Home salvata: normalizzata
+            // in Separa da LaunchedEffect; qui solo un rimando.
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Cosa vuoi fare?",
+                        style = MaterialTheme.typography.titleMedium)
+                    SuiteButton(onClick = { section = "separa" }) {
+                        SingleLineLabel("Separa una canzone")
                     }
                 }
             }
@@ -2701,6 +2899,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         MixerHub.play(ctx)
                     }
                     libraryDetail = null
+                    section = "mixer"
                 }
                 fun exportStem(src: File, suffix: String) {
                     scope.launch {
@@ -3248,7 +3447,7 @@ private fun MixerCard(
 
     GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(32.dp)) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("3 · Mixer karaoke", style = MaterialTheme.typography.titleMedium)
+            Text("Mixer karaoke", style = MaterialTheme.typography.titleMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CoverThumb(result.coverFile, 64)
                 Spacer(Modifier.width(12.dp))

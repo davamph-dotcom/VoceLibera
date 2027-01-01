@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.7.0] - 2027-01-01
+
+- Riorganizzazione UI (piano suite, una app alla volta): niente
+  piu Home. Prima schermata Separa, stato sempre visibile in
+  testa e menu "Cosa vuoi fare?" con una sezione alla volta:
+  Separa, Mixer, Libreria, Strumenti (solo edizione personale)
+  e Motore/Server.
+- Mixer sezione propria con ultime separazioni; da Libreria e
+  dettaglio "Apri mixer" apre davvero il Mixer. Strumenti
+  sezione propria personale: attivazione, download del modello
+  6 stem e limiti in un posto solo; in pubblica non compare.
+- Nessuna funzione rimossa; campi/stato restano in memoria
+  cambiando sezione, lavori in corso non si fermano. Etichette
+  intere, contenuto sopra la navbar, ingranaggio sollevato.
+- Edizione personale a versionCode 35, sempre sopra la pubblica
+  34; pesi Strumenti mai in APK/repository.
+
 ## [2.6.3] - 2026-12-31
 
 - Pannello rapido sull'ingranaggio: pressione lunga apre tema

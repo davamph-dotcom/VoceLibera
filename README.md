@@ -59,13 +59,16 @@ sul telefono, senza server, account o pubblicità.
 - Sezione server responsive (v2.0.3): indirizzi a tutta larghezza,
   pulsanti token/guida/registro che vanno a capo per intero con etichette
   su una riga anche con carattere di sistema grande o mezza schermata.
-- Interfaccia a categorie (v2.1.0): Home (panoramica, stato, azioni
-  rapide, ultime separazioni), Separa (modello/motore, canzone,
-  separazione e mixer karaoke), Libreria (separazioni salvate) e
-  Motore/Server (modelli e benchmark Boost, motore remoto, questo
-  telefono come server, info e registro). Barra categorie in alto,
-  contenuto a piena altezza, ingranaggio Aspetto flottante come da
-  suite; cambiare sezione non perde stato né ferma lavori in corso.
+- Interfaccia "Cosa vuoi fare?" (v2.7.0, piano UI suite): stato
+  sempre visibile in testa e una sezione alla volta — Separa
+  (prima schermata: modello/motore, canzone, separazione), Mixer
+  (mixer karaoke e ultime separazioni), Libreria (separazioni
+  salvate), Strumenti (solo edizione personale: attivazione e
+  modello 6 stem scaricato a parte) e Motore/Server (modelli e
+  benchmark Boost, motore remoto, questo telefono come server,
+  info e registro). Contenuto a piena altezza sopra la navbar,
+  ingranaggio Aspetto flottante sollevato come da suite; cambiare
+  sezione non perde campi/stato né ferma lavori in corso.
 - Prestazioni in tempo reale (v2.2.0): in Separa, sezione a scomparsa
   (stato aperto/chiuso ricordato) con grafico CPU/RAM dell'app degli
   ultimi ~90 secondi durante separazione locale e benchmark Boost,
@@ -116,7 +119,7 @@ contenere la build personale né i pesi.
 
 ## Pubblicazione GitHub
 
-- Versione corrente: **2.6.3**
+- Versione corrente: **2.7.0**
 - Storico delle versioni: [CHANGELOG.md](CHANGELOG.md)
 - Licenza: [GPL-3.0](LICENSE). Chi riusa o modifica il codice deve mantenere il progetto open source secondo i termini della licenza.
 - La chiave di firma e le sue password non sono incluse: per compilare una release occorre configurare una propria firma in `keystore.properties` (file escluso da Git).

@@ -20,8 +20,8 @@ android {
         applicationId = "com.davide.vocelibera"
         minSdk = 26
         targetSdk = 35
-        versionCode = 32
-        versionName = "2.6.3"
+        versionCode = 34
+        versionName = "2.7.0"
         // Solo arm64: telefoni reali di Davide, APK molto più leggero (ONNX Runtime nativo).
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -36,9 +36,9 @@ android {
             // libreria/modelli. OTA GitHub disattivato in questa edizione.
             versionNameSuffix = "-personale"
             // Personale sempre sopra la pubblica: un aggiornamento
-            // pubblico da hub/GitHub (vc30) non puo' sovrascriverla e
+            // pubblico da hub/GitHub non puo' sovrascriverla e
             // far perdere Strumenti.
-            versionCode = 33
+            versionCode = 35
         }
     }
     signingConfigs {
