@@ -101,7 +101,7 @@ private fun SuiteCard(content: @Composable () -> Unit) {
     Card(
         Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    ) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() } }
+    ) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() } }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -119,10 +119,10 @@ fun AppearanceScreen(
     val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(
-            PaddingValues(start = 16.dp, end = 16.dp,
-                top = insets.calculateTopPadding() + 12.dp,
+            PaddingValues(start = 12.dp, end = 12.dp,
+                top = insets.calculateTopPadding() + 6.dp,
                 bottom = insets.calculateBottomPadding() + 32.dp)),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SuiteIconButton(onClick = onBack) {
@@ -130,7 +130,7 @@ fun AppearanceScreen(
                     tint = MaterialTheme.colorScheme.onSurface)
             }
             Column {
-                Text("Aspetto", style = MaterialTheme.typography.headlineMedium,
+                Text("Aspetto", style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 Text("Sfondo, tema, colori e le tue app",
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false)

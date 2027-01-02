@@ -26,6 +26,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -328,6 +329,59 @@ internal fun SingleLineLabel(text: String) {
         fontSize = nominalSp.sp,
         lineHeight = (nominalSp * 1.25f).sp,
     )
+}
+
+/**
+ * Schema A compatto (approvato Davide, terza app dopo CasaLibera
+ * 2.1.5 e SuiteLibera 1.0.7): chip piccoli in una sola riga
+ * scorribile in orizzontale. Etichette sempre intere (mai spezzate
+ * ne' troncate): se a carattere grande non ci stanno, la riga scorre.
+ */
+@Composable
+internal fun ChipScrollRow(content: @Composable () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) { content() }
+}
+
+/** Etichetta chip compatta Schema A: intera, una riga, 12sp nominali. */
+@Composable
+internal fun CompactChipLabel(text: String) {
+    val fontScale = LocalDensity.current.fontScale
+    val nominalSp = 12f / fontScale.coerceIn(1f, 1.3f)
+    Text(text, maxLines = 1, softWrap = false,
+        fontSize = nominalSp.sp, lineHeight = (nominalSp * 1.25f).sp)
+}
+
+/**
+ * Schema B collassabile, dichiarato solo dove il contenuto domina
+ * (mixer: export/condivisione/invii suite sotto transport, seek e
+ * stem sempre visibili; lista ultime separazioni sotto il mixer):
+ * chiuso di default, conteggio/titolo visibile, tutto raggiungibile
+ * con "Mostra". Mai su azioni principali o moduli.
+ */
+@Composable
+internal fun CollapsibleSection(
+    title: String,
+    initiallyExpanded: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    var expanded by rememberSaveable(title) { mutableStateOf(initiallyExpanded) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f))
+            SuiteTextButton(onClick = { expanded = !expanded }) {
+                Text(if (expanded) "Nascondi" else "Mostra",
+                    maxLines = 1, softWrap = false)
+            }
+        }
+        if (expanded) content()
+    }
 }
 
 /**
@@ -1385,7 +1439,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                 Toast.LENGTH_LONG).show()
         }
     }
-    // Sezioni v2.7.0: testa fissa (titolo, stato, "Cosa vuoi fare?"),
+    // Sezioni v2.7.0 + UI ibrida v2.8.0: testa fissa compatta,
     // contenuto scorrevole a piena altezza sotto di lei
     // fino al bordo inferiore. Nessuna zona morta in basso: insets e
     // 108dp trasparenti di fine scroll sono padding INTERNO al
@@ -1393,26 +1447,36 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
     // tutto scorre visibile dietro/intorno a lui.
     val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
     Column(Modifier.fillMaxSize()) {
+        // Schema A compatto (approvato Davide): header ridotto,
+        // stato in UNA riga scorribile, chip di sezione piccoli in
+        // riga orizzontale scorribile, contenuto/mixer subito sotto
+        // a piena altezza. Insets: top dalla status bar/cutout qui,
+        // bottom navbar come padding interno allo scroll sotto
+        // (ultimo elemento sopra navbar e ingranaggio).
         Column(
             Modifier.fillMaxWidth().padding(PaddingValues(
-                start = 18.dp, end = 18.dp,
-                top = insets.calculateTopPadding() + 14.dp, bottom = 10.dp)),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                start = 12.dp, end = 12.dp,
+                top = insets.calculateTopPadding() + 6.dp, bottom = 6.dp)),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            // Header
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(54.dp).clip(RoundedCornerShape(18.dp))
+                    Modifier.size(36.dp).clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Filled.Mic, contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(30.dp))
+                        modifier = Modifier.size(20.dp))
                 }
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("VoceLibera", style = MaterialTheme.typography.headlineMedium, maxLines = 1, softWrap = false)
+                    Text("VoceLibera",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1, softWrap = false)
+                    // Testo intero su una riga scorribile: mai
+                    // troncato ne' spezzato a meta' parola.
                     Text(
                         if (Edition.PERSONAL)
                             "PERSONALE · Strumenti attivo · OTA pubblico " +
@@ -1420,108 +1484,116 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                         else "Voce e base separate sul telefono · offline · senza account",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = if (Edition.PERSONAL)
-                            FontWeight.Bold else FontWeight.Normal)
+                            FontWeight.Bold else FontWeight.Normal,
+                        maxLines = 1, softWrap = false,
+                        modifier = Modifier.fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()))
                 }
             }
-            // Stato importante sempre visibile in testa (v2.7.0),
-            // qualunque sezione sia aperta sotto: lavoro in corso,
-            // motore/modello, libreria e server di questo telefono.
+            // Stato in una sola riga scorribile (Schema A): lavoro,
+            // download/benchmark, motore/modello, server remoto
+            // attivo con avviso, libreria, server di questo telefono.
+            // In Separa/Motore resta anche la forma estesa colorata.
             val headerModelReady = remember(modelTick, selectedModel) {
                 Models.isDownloaded(ctx, selectedModel)
             }
-            Text(
-                buildString {
-                    when (val w = work) {
-                        is WorkState.Running -> append(
-                            "Separazione in corso · " +
-                                "${(w.progress.coerceIn(0f, 1f) * 100).toInt()}%" +
-                                (w.label?.let { " · $it" } ?: ""))
-                        is WorkState.Error -> append(
-                            "Ultima separazione non riuscita: ${w.message}")
-                        else -> append(
-                            result?.let {
-                                "Nel mixer: \"${it.title}\" · " +
-                                    if (playerPlaying) "in riproduzione"
-                                    else "in pausa o fermo"
-                            } ?: "Nessuna separazione nel mixer")
-                    }
-                    if (downloadProgress.isNotEmpty())
-                        append("\nDownload di un modello in corso…")
-                    if (benchRunning)
-                        append("\nBenchmark del motore (Boost) in corso…")
-                    append("\nMotore: " + if (remoteMode)
-                        "Remoto con failover, consenso a ogni invio"
-                    else "Locale offline")
-                    append(" · modello ${selectedModel.label} " +
-                        if (headerModelReady) "pronto"
-                        else "da scaricare in Motore/Server")
-                    if (Edition.PERSONAL && instruments)
-                        append(" · Strumenti attivo (6 stem)")
-                    append("\nLibreria: ${library.size} separazioni · " +
-                        "questo telefono come server: " +
-                        if (serverRunning) "acceso" else "spento")
-                },
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Bold)
-            if (remoteMode) {
-                RemoteActiveStatusText(remoteActive, remoteTesting)
+            val statusParts = buildList {
+                when (val w = work) {
+                    is WorkState.Running -> add(
+                        "Separazione in corso · " +
+                            "${(w.progress.coerceIn(0f, 1f) * 100).toInt()}%" +
+                            (w.label?.let { " · $it" } ?: ""))
+                    is WorkState.Error -> add(
+                        "Ultima separazione non riuscita: ${w.message}")
+                    else -> add(
+                        result?.let {
+                            "Nel mixer: \"${it.title}\" · " +
+                                if (playerPlaying) "in riproduzione"
+                                else "in pausa o fermo"
+                        } ?: "Nessuna separazione nel mixer")
+                }
+                if (downloadProgress.isNotEmpty())
+                    add("Download di un modello in corso…")
+                if (benchRunning)
+                    add("Benchmark del motore (Boost) in corso…")
+                add("Motore: " + if (remoteMode)
+                    "Remoto con failover, consenso a ogni invio"
+                else "Locale offline")
+                add("modello ${selectedModel.label} " +
+                    if (headerModelReady) "pronto"
+                    else "da scaricare in Motore/Server")
+                if (Edition.PERSONAL && instruments)
+                    add("Strumenti attivo (6 stem)")
+                if (remoteMode) {
+                    if (remoteTesting)
+                        add("Controllo server principale, poi riserva…")
+                    else remoteActive?.let { active ->
+                        add(active.line())
+                        active.notice?.let { add(it) }
+                    } ?: add("Server attivo: non ancora controllato")
+                }
+                add("Libreria: ${library.size} separazioni")
+                add("questo telefono come server: " +
+                    if (serverRunning) "acceso" else "spento")
             }
-            // "Cosa vuoi fare?" (piano UI suite, come CasaLibera
-            // Server): chip interi in FlowRow, una sezione alla volta
-            // sotto; a carattere grande i chip vanno a capo interi,
-            // mai etichette spezzate a metà parola. Strumenti solo
-            // edizione personale.
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Cosa vuoi fare?",
-                        style = MaterialTheme.typography.titleMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        voceSectionIds(Edition.PERSONAL).forEach { id ->
-                            val label = when (id) {
-                                "mixer" -> "Mixer"
-                                "libreria" -> "Libreria"
-                                "strumenti" -> "Strumenti"
-                                "motore" -> "Motore/Server"
-                                else -> "Separa"
-                            }
-                            SuiteFilterChip(
-                                selected = section == id,
-                                onClick = {
-                                    section = id
-                                    AppState.addLog("Sezione: $label")
-                                },
-                                label = { SingleLineLabel(label) },
-                                leadingIcon = {
-                                    Icon(
-                                        when (id) {
-                                            "mixer" -> Icons.Filled.PlayArrow
-                                            "libreria" ->
-                                                Icons.Filled.LibraryMusic
-                                            "strumenti" ->
-                                                Icons.Filled.MusicNote
-                                            "motore" -> Icons.Filled.Memory
-                                            else -> Icons.Filled.Mic
-                                        },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp))
-                                },
-                            )
-                        }
+            Text(
+                statusParts.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Bold,
+                color = if (work is WorkState.Error ||
+                    (remoteMode && remoteActive?.reachable == false))
+                    MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1, softWrap = false,
+                modifier = Modifier.fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()))
+            // Chip di sezione piccoli, una riga scorribile (Schema
+            // A): niente card "Cosa vuoi fare?" a tutta altezza.
+            // Strumenti solo edizione personale.
+            ChipScrollRow {
+                voceSectionIds(Edition.PERSONAL).forEach { id ->
+                    val label = when (id) {
+                        "mixer" -> "Mixer"
+                        "libreria" -> "Libreria"
+                        "strumenti" -> "Strumenti"
+                        "motore" -> "Motore/Server"
+                        else -> "Separa"
                     }
-                    Text(voceSectionHint(section),
-                        style = MaterialTheme.typography.bodySmall)
+                    SuiteFilterChip(
+                        selected = section == id,
+                        onClick = {
+                            section = id
+                            AppState.addLog("Sezione: $label")
+                        },
+                        label = { CompactChipLabel(label) },
+                        leadingIcon = {
+                            Icon(
+                                when (id) {
+                                    "mixer" -> Icons.Filled.PlayArrow
+                                    "libreria" -> Icons.Filled.LibraryMusic
+                                    "strumenti" -> Icons.Filled.MusicNote
+                                    "motore" -> Icons.Filled.Memory
+                                    else -> Icons.Filled.Mic
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp))
+                        },
+                    )
                 }
             }
+            Text(voceSectionHint(section),
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1, softWrap = false,
+                modifier = Modifier.fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()))
         }
         Column(
             Modifier.weight(1f).fillMaxWidth()
                 .verticalScroll(sectionScroll)
                 .padding(PaddingValues(
-                    start = 18.dp, end = 18.dp, top = 6.dp,
+                    start = 12.dp, end = 12.dp, top = 4.dp,
                     bottom = insets.calculateBottomPadding() + 108.dp)),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // SuiteMotion: transizione sezione slide+fade a molla;
             // stato sopra le sezioni invariato, niente si ferma.
@@ -1530,7 +1602,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                     .indexOf(section).coerceAtLeast(0),
                 fillSize = false,
             ) {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (section) {
                 "separa" -> {
             // SEPARA (v2.1.0): scelta rapida modello/motore qui, gestione
@@ -1538,24 +1610,20 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
             // Motore/Server. Stesso stato condiviso: nessuna preferenza
             // duplicata o persa cambiando sezione.
             GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp),
+                Column(Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("1 · Modello e motore",
                         style = MaterialTheme.typography.titleMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChipScrollRow {
                         Models.BASE_MODELS.forEach { spec ->
                             SuiteFilterChip(
                                 selected = selectedModel.id == spec.id,
                                 onClick = { selectedModel = spec },
-                                label = {
-                                    SingleLineLabel("${spec.label} · ${spec.sizeMb}")
-                                },
+                                label = { CompactChipLabel("${spec.label} · ${spec.sizeMb}") },
                             )
                         }
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChipScrollRow {
                         SuiteFilterChip(
                             selected = !remoteMode,
                             onClick = {
@@ -1563,7 +1631,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                 RemotePrefs.setRemote(ctx, false)
                                 AppState.addLog("Motore: Locale (offline sul telefono)")
                             },
-                            label = { SingleLineLabel("Locale · offline") },
+                            label = { CompactChipLabel("Locale · offline") },
                         )
                         SuiteFilterChip(
                             selected = remoteMode,
@@ -1572,7 +1640,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                 RemotePrefs.setRemote(ctx, true)
                                 AppState.addLog("Motore: Remoto (server tuo)")
                             },
-                            label = { SingleLineLabel("Remoto · server tuo") },
+                            label = { CompactChipLabel("Remoto · server tuo") },
                         )
                     }
                     val modelReadySepara = remember(modelTick, selectedModel) {
@@ -1678,7 +1746,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
 
             // 2) Canzone
             GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("2 · Scegli la canzone", style = MaterialTheme.typography.titleMedium)
                     val info = songInfo
                     if (info != null) {
@@ -1909,7 +1977,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                     isSuiteAppInstalled(ctx, PKG_AUDIOLIBERA)
                 }
                 GlassCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp),
+                    Column(Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Separazione pronta 🎉 Vuoi rifinirla in AudioLibera?",
                             style = MaterialTheme.typography.titleMedium)
@@ -1978,7 +2046,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
             val res = result
             if (res != null) {
                 GlassCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp),
+                    Column(Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Mixer pronto",
                             style = MaterialTheme.typography.titleMedium)
@@ -2006,7 +2074,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
             // ordinamento, duplicati raggruppati in versioni, dettaglio con
             // tutte le azioni senza riseparare.
             GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp),
+                Column(Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.LibraryMusic, contentDescription = null)
@@ -2036,8 +2104,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ChipScrollRow {
                             listOf("recenti" to "Recenti", "artista" to "Artista",
                                 "titolo" to "Titolo", "album" to "Album").forEach { (id, label) ->
                                 SuiteFilterChip(
@@ -2048,7 +2115,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                             Context.MODE_PRIVATE).edit()
                                             .putString("library_sort", id).apply()
                                     },
-                                    label = { SingleLineLabel(label) })
+                                    label = { CompactChipLabel(label) })
                             }
                         }
                         val terms = normSearch(libraryQuery).split(" ")
@@ -2152,16 +2219,15 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                 "motore" -> {
             // 1) Modello
             GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Modello IA sul telefono",
                         style = MaterialTheme.typography.titleMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChipScrollRow {
                         Models.BASE_MODELS.forEach { spec ->
                             SuiteFilterChip(
                                 selected = selectedModel.id == spec.id,
                                 onClick = { selectedModel = spec },
-                                label = { SingleLineLabel("${spec.label} · ${spec.sizeMb}") },
+                                label = { CompactChipLabel("${spec.label} · ${spec.sizeMb}") },
                             )
                         }
                     }
@@ -2281,7 +2347,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
             // Modello Cori (v2.4.0): seconda passata facoltativa,
             // scaricato separatamente con SHA-256 come gli altri.
             GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp),
+                Column(Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Modello Cori · Mantieni i cori (sperimentale)",
                         style = MaterialTheme.typography.titleMedium)
@@ -2348,7 +2414,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
             if (Edition.PERSONAL) {
                 // Modello Strumenti nella sua sezione (v2.7.0).
                 GlassCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp),
+                    Column(Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Strumenti · build personale",
                             style = MaterialTheme.typography.titleMedium)
@@ -2374,7 +2440,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
             // Remoto opzionale sul tuo server (PC/Cloud Run) per
             // dispositivi poco potenti. Consenso a ogni invio.
             GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Motore di separazione",
                         style = MaterialTheme.typography.titleMedium)
                     // FlowRow: con carattere grande i chip vanno a capo
@@ -2390,7 +2456,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                 RemotePrefs.setRemote(ctx, false)
                                 AppState.addLog("Motore: Locale (offline sul telefono)")
                             },
-                            label = { SingleLineLabel("Locale · offline") },
+                            label = { CompactChipLabel("Locale · offline") },
                         )
                         SuiteFilterChip(
                             selected = remoteMode,
@@ -2399,7 +2465,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                                 RemotePrefs.setRemote(ctx, true)
                                 AppState.addLog("Motore: Remoto (server tuo)")
                             },
-                            label = { SingleLineLabel("Remoto · server tuo") },
+                            label = { CompactChipLabel("Remoto · server tuo") },
                         )
                     }
                     if (!remoteMode) {
@@ -2544,7 +2610,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
 
             // Info + registro
             GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Come funziona", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "Il modello MDX-Net di Ultimate Vocal Remover gira interamente " +
@@ -2586,7 +2652,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                 }
             } else {
                 GlassCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp),
+                    Column(Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Nessun brano nel mixer",
                             style = MaterialTheme.typography.titleMedium)
@@ -2617,13 +2683,15 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                 }
             }
 
-            // Ultime separazioni (dalla vecchia Home): apri subito
-            // nel mixer senza passare dalla Libreria completa.
+            // Schema B dichiarato: la lista ultime separazioni sta
+            // sotto il mixer (contenuto dominante) ed e' collassabile
+            // chiusa di default, conteggio nel titolo.
             GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp),
+                Column(Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Ultime separazioni",
-                        style = MaterialTheme.typography.titleMedium)
+                    CollapsibleSection(
+                        "Ultime separazioni (${library.size})") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (library.isEmpty()) {
                         Text("Nessuna separazione ancora: separa la prima " +
                             "canzone e la ritroverai nel Mixer e in Libreria.",
@@ -2662,6 +2730,8 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                             SingleLineLabel("Tutte le separazioni")
                         }
                     }
+                    }
+                    }
                 }
             }
                 }
@@ -2672,7 +2742,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
             // non compare nel menu e ricade in Separa.
             if (Edition.PERSONAL) {
                 GlassCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp),
+                    Column(Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Strumenti · build personale",
                             style = MaterialTheme.typography.titleMedium)
@@ -2738,7 +2808,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
 
             if (Edition.PERSONAL) {
                 GlassCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp),
+                    Column(Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Modello Strumenti · build personale",
                             style = MaterialTheme.typography.titleMedium)
@@ -2817,7 +2887,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
             }
 
                 GlassCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp),
+                    Column(Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Come si usa",
                             style = MaterialTheme.typography.titleMedium)
@@ -2844,7 +2914,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
                 }
             } else {
                 GlassCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp),
+                    Column(Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Strumenti solo nell'edizione personale",
                             style = MaterialTheme.typography.titleMedium)
@@ -2863,7 +2933,7 @@ private fun VoceLiberaContent(incomingUri: Uri?) {
             // Sezione sconosciuta o vecchia Home salvata: normalizzata
             // in Separa da LaunchedEffect; qui solo un rimando.
             GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp),
+                Column(Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Cosa vuoi fare?",
                         style = MaterialTheme.typography.titleMedium)
@@ -3446,7 +3516,7 @@ private fun MixerCard(
     val trascriviInstalled = remember { isSuiteAppInstalled(ctx, PKG_TRASCRIVILIBERA) }
 
     GlassCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(32.dp)) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Mixer karaoke", style = MaterialTheme.typography.titleMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CoverThumb(result.coverFile, 64)
@@ -3532,15 +3602,14 @@ private fun MixerCard(
                     "Alzare molto uno stem debole alza anche artefatti e " +
                     "residui degli altri strumenti.",
                     style = MaterialTheme.typography.bodySmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChipScrollRow {
                     InstrumentStems.PRESETS.forEach { preset ->
                         SuiteFilterChip(
                             selected = instrumentGains == preset.gains &&
                                 instrumentMuted.isEmpty() &&
                                 instrumentSolo.isEmpty(),
                             onClick = { player.applyInstrumentPreset(preset) },
-                            label = { SingleLineLabel(preset.label) })
+                            label = { CompactChipLabel(preset.label) })
                     }
                 }
                 InstrumentStems.ALL.forEach { stem ->
@@ -3561,8 +3630,7 @@ private fun MixerCard(
                     "principale sopra base + cori, oppure regola le tre " +
                     "tracce. Non è cantante 1 / cantante 2.",
                     style = MaterialTheme.typography.bodySmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChipScrollRow {
                     ChoirLogic.Preset.entries.forEach { preset ->
                         SuiteFilterChip(
                             selected = baseGain == preset.gains.base &&
@@ -3570,7 +3638,7 @@ private fun MixerCard(
                                 coriGain == preset.gains.cori &&
                                 mutedStems.isEmpty() && soloStems.isEmpty(),
                             onClick = { player.applyPreset(preset) },
-                            label = { SingleLineLabel(preset.label) })
+                            label = { CompactChipLabel(preset.label) })
                     }
                 }
                 StemControl("Base", baseGain,
@@ -3592,24 +3660,23 @@ private fun MixerCard(
                     { player.toggleMute(ChoirLogic.Stem.CORI) },
                     { player.toggleSolo(ChoirLogic.Stem.CORI) })
             } else {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChipScrollRow {
                     SuiteFilterChip(
                         selected = voiceGain == 0f && baseGain == 1f,
                         onClick = { player.voiceGain.value = 0f; player.baseGain.value = 1f },
-                        label = { SingleLineLabel("🎤 Karaoke") })
+                        label = { CompactChipLabel("🎤 Karaoke") })
                     SuiteFilterChip(
                         selected = voiceGain == 0.25f && baseGain == 1f,
                         onClick = { player.voiceGain.value = 0.25f; player.baseGain.value = 1f },
-                        label = { SingleLineLabel("Voce guida") })
+                        label = { CompactChipLabel("Voce guida") })
                     SuiteFilterChip(
                         selected = voiceGain == 1f && baseGain == 1f,
                         onClick = { player.voiceGain.value = 1f; player.baseGain.value = 1f },
-                        label = { SingleLineLabel("Originale") })
+                        label = { CompactChipLabel("Originale") })
                     SuiteFilterChip(
                         selected = voiceGain == 1f && baseGain == 0f,
                         onClick = { player.voiceGain.value = 1f; player.baseGain.value = 0f },
-                        label = { SingleLineLabel("Solo voce") })
+                        label = { CompactChipLabel("Solo voce") })
                 }
                 StemControl("Voce", voiceGain,
                     ChoirLogic.Stem.VOCE in mutedStems,
@@ -3678,6 +3745,13 @@ private fun MixerCard(
                     style = MaterialTheme.typography.bodyMedium)
             }
 
+            // Schema B dichiarato (mixer = contenuto dominante):
+            // transport, seek, preset e stem sopra restano sempre
+            // visibili e grandi; il lungo blocco export/condivisione/
+            // invii suite sotto e' collassabile chiuso di default.
+            // Nessuna azione rimossa: "Mostra" le apre tutte.
+            CollapsibleSection("Esporta, condividi e invia alla suite") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // Export WAV con metadati (v1.7.0): LIST INFO + chunk id3 con
             // copertina, nome "Artista - Titolo (base).wav". Export solo
             // WAV in questa app (niente FLAC/MP3): dichiarato qui e in Info.
@@ -3943,6 +4017,8 @@ private fun MixerCard(
                     "coda cantanti, tonalità per cantante, microfono e TV.",
                 style = MaterialTheme.typography.bodySmall)
 
+            }
+            }
             missingAppDialog?.let { (file, title, appName) ->
                 AlertDialog(
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,

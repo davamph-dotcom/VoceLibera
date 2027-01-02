@@ -59,8 +59,12 @@ sul telefono, senza server, account o pubblicità.
 - Sezione server responsive (v2.0.3): indirizzi a tutta larghezza,
   pulsanti token/guida/registro che vanno a capo per intero con etichette
   su una riga anche con carattere di sistema grande o mezza schermata.
-- Interfaccia "Cosa vuoi fare?" (v2.7.0, piano UI suite): stato
-  sempre visibile in testa e una sezione alla volta — Separa
+- Interfaccia ibrida compatta (v2.8.0, approvata da Davide):
+  header ridotto, stato in una riga scorribile, chip di sezione
+  piccoli in riga orizzontale scorribile e contenuto/mixer subito
+  sotto; nel Mixer export/condivisione/invii suite collassabili
+  (Schema B dichiarato) sotto transport e stem sempre visibili.
+  Sezioni v2.7.0: stato sempre visibile in testa e una sezione alla volta — Separa
   (prima schermata: modello/motore, canzone, separazione), Mixer
   (mixer karaoke e ultime separazioni), Libreria (separazioni
   salvate), Strumenti (solo edizione personale: attivazione e
@@ -119,7 +123,7 @@ contenere la build personale né i pesi.
 
 ## Pubblicazione GitHub
 
-- Versione corrente: **2.7.0**
+- Versione corrente: **2.8.0**
 - Storico delle versioni: [CHANGELOG.md](CHANGELOG.md)
 - Licenza: [GPL-3.0](LICENSE). Chi riusa o modifica il codice deve mantenere il progetto open source secondo i termini della licenza.
 - La chiave di firma e le sue password non sono incluse: per compilare una release occorre configurare una propria firma in `keystore.properties` (file escluso da Git).

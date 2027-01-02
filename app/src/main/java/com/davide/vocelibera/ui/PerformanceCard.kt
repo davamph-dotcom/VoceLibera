@@ -72,7 +72,7 @@ internal fun PerformanceCard() {
     val ramColor = MaterialTheme.colorScheme.tertiary
 
     GlassCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(18.dp),
+        Column(Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Speed, contentDescription = null)

@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.8.0] - 2027-01-02
+
+- UI ibrida approvata da Davide (terza app dopo CasaLibera 2.1.5
+  e SuiteLibera 1.0.7), Schema A compatto: header ridotto, stato
+  in una sola riga scorribile, chip di sezione piccoli in riga
+  orizzontale scorribile, contenuto/mixer subito sotto a piena
+  altezza. Chip piccoli scorribili anche per modello, motore,
+  ordinamento Libreria e preset mixer; etichette sempre intere,
+  insets navbar/status bar rispettati.
+- Schema B collassabile dichiarato dove il contenuto domina:
+  nel Mixer transport/seek/preset/stem sempre visibili, blocco
+  "Esporta, condividi e invia alla suite" collassabile chiuso di
+  default; "Ultime separazioni" collassabile con conteggio.
+- Nessuna funzione rimossa; edizione personale a versionCode 37,
+  sempre sopra la pubblica 36; pesi Strumenti mai in
+  APK/repository. update.json intatto finche la Release con
+  asset VoceLibera.apk non e pubblicata.
+
 ## [2.7.0] - 2027-01-01
 
 - Riorganizzazione UI (piano suite, una app alla volta): niente

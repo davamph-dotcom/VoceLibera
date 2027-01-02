@@ -126,7 +126,7 @@ internal fun ServerCard() {
 
     GlassCard(Modifier.fillMaxWidth()) {
         Column(
-            Modifier.padding(18.dp),
+            Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text("Questo telefono come server",
